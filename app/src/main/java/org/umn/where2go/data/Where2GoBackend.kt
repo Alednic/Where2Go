@@ -18,10 +18,131 @@ object Where2GoBackend {
     private const val READ_TIMEOUT = 20_000
 
     data class Session(val accessToken: String, val refreshToken: String, val userId: String, val expiresAt: Long, val isAnonymous: Boolean = false)
-    data class Profile(val id: String, val name: String, val email: String, val username: String, val bio: String, val role: String, val avatarUrl: String = "", val points: Int = 0)
+    data class Profile(val id: String, val name: String, val email: String, val username: String, val bio: String, val role: String, val avatarUrl: String = "", val points: Int = 0, val createdAt: String = "")
     data class PlaceSubmission(val id: Long, val name: String, val category: String, val address: String, val status: String)
     data class Rank(val name: String, val score: Int, val place: String = "")
     data class BusinessStats(val placeId: Long, val name: String, val checkIns: Int, val leadingVibe: String)
+    data class CheckInHistory(val id: Long, val placeId: Int, val placeName: String, val placeAddress: String,
+                              val imageUrl: String?, val vibe: String, val tags: List<String>, val rating: Int?, val createdAt: String)
+    data class AccountInfo(val email: String, val phone: String)
+    data class FavoritePlace(val id: Int, val name: String, val address: String, val imageUrl: String?)
+    data class OwnerCheckIn(val placeId: Long, val placeName: String, val createdAt: String, val vibe: String,
+                            val tags: List<String>, val rating: Int?, val comment: String, val author: String, val visitorKey: String)
+
+    /** Riwayat check-in milik pengguna yang login, terbaru lebih dulu. */
+    fun myCheckIns(context: Context): List<CheckInHistory> {
+        val s = currentSession(context) ?: return emptyList()
+        val response = request("/rest/v1/check_ins?select=id,place_id,vibe,comfort_tags,activity_tags,place_rating,created_at," +
+            "places(name,address,image_url)&user_id=eq.${s.userId}&order=created_at.desc&limit=200", "GET", null, s.accessToken)
+        ensureSuccess(response, "Riwayat check-in gagal dimuat.")
+        val rows = JSONArray(response.body)
+        return (0 until rows.length()).mapNotNull { i -> rows.optJSONObject(i)?.let { row ->
+            val place = row.optJSONObject("places")
+            CheckInHistory(
+                id = row.optLong("id"), placeId = row.optInt("place_id"),
+                placeName = place?.cleanString("name").orEmpty().ifBlank { "Tempat #${row.optInt("place_id")}" },
+                placeAddress = place?.cleanString("address").orEmpty(),
+                imageUrl = place?.cleanString("image_url")?.ifBlank { null },
+                vibe = row.optString("vibe"),
+                tags = row.strings("comfort_tags") + row.strings("activity_tags"),
+                rating = row.optInt("place_rating", 0).takeIf { it in 1..5 },
+                createdAt = row.optString("created_at")
+            )
+        } }
+    }
+
+    fun account(context: Context): AccountInfo {
+        val s = requireSession(context)
+        val response = request("/auth/v1/user", "GET", null, s.accessToken)
+        ensureSuccess(response, "Data akun gagal dimuat.")
+        val json = JSONObject(response.body)
+        return AccountInfo(json.cleanString("email"), json.optJSONObject("user_metadata")?.cleanString("phone").orEmpty())
+    }
+
+    /** Nomor HP disimpan di metadata akun Supabase; password hanya diubah kalau diisi. */
+    fun updateAccount(context: Context, phone: String, newPassword: String?) {
+        val s = requireSession(context)
+        val body = JSONObject().put("data", JSONObject().put("phone", phone.trim()))
+        if (!newPassword.isNullOrBlank()) body.put("password", newPassword)
+        val response = request("/auth/v1/user", "PUT", body, s.accessToken)
+        ensureSuccess(response, "Data akun gagal disimpan.")
+    }
+
+    fun favoritePlaces(context: Context): List<FavoritePlace> {
+        val ids = favoritePlaceIds(context)
+        if (ids.isEmpty()) return emptyList()
+        val s = requireSession(context)
+        val response = request("/rest/v1/places?select=id,name,address,image_url&id=in.(${ids.joinToString(",")})&order=name.asc",
+            "GET", null, s.accessToken)
+        ensureSuccess(response, "Tempat favorit gagal dimuat.")
+        val rows = JSONArray(response.body)
+        return (0 until rows.length()).mapNotNull { i -> rows.optJSONObject(i)?.let {
+            FavoritePlace(it.optInt("id"), it.cleanString("name"), it.cleanString("address"), it.cleanString("image_url").ifBlank { null })
+        } }
+    }
+
+    /** Check-in di tempat milik pemilik usaha. Butuh supabase/owner_insights_migration.sql. */
+    fun ownerCheckIns(context: Context): List<OwnerCheckIn> {
+        val s = requireSession(context)
+        val response = request("/rest/v1/rpc/owner_place_checkins", "POST", JSONObject(), s.accessToken)
+        if (response.status == 404 || response.body.contains("owner_place_checkins")) {
+            throw IOException("Statistik belum aktif. Jalankan supabase/owner_insights_migration.sql di Supabase SQL Editor.")
+        }
+        ensureSuccess(response, "Statistik kunjungan gagal dimuat.")
+        val rows = JSONArray(response.body)
+        return (0 until rows.length()).mapNotNull { i -> rows.optJSONObject(i)?.let { row ->
+            OwnerCheckIn(row.optLong("place_id"), row.cleanString("place_name"), row.optString("created_at"),
+                row.optString("vibe"), row.strings("tags"), row.optInt("place_rating", 0).takeIf { it in 1..5 },
+                row.cleanString("comment"), row.cleanString("author").ifBlank { "Pengguna Where2Go" }, row.optString("visitor_key"))
+        } }
+    }
+
+    /** Peringkat semua tempat berdasarkan jumlah check-in (1 = terbanyak). */
+    fun placeRanks(context: Context): Map<Long, Int> {
+        val s = requireSession(context)
+        val response = request("/rest/v1/places?select=id,check_in_count&order=check_in_count.desc,id.asc&limit=500",
+            "GET", null, s.accessToken)
+        ensureSuccess(response, "Peringkat tempat gagal dimuat.")
+        val rows = JSONArray(response.body)
+        return (0 until rows.length()).mapNotNull { i -> rows.optJSONObject(i)?.optLong("id") }
+            .mapIndexed { index, id -> id to index + 1 }.toMap()
+    }
+
+    data class ContributorEntry(val rank: Int, val name: String, val avatarUrl: String, val points: Int,
+                                val tags: Int, val checkIns: Int, val isMe: Boolean)
+    data class PlaceEntry(val rank: Int, val placeId: Long, val name: String, val address: String, val imageUrl: String?, val checkIns: Int)
+
+    /** Ranking kontributor (butuh supabase/ranking_board_migration.sql; kalau belum ada pakai data lama). */
+    fun contributorBoard(context: Context): List<ContributorEntry> {
+        val s = currentSession(context) ?: return emptyList()
+        val response = request("/rest/v1/rpc/weekly_contributor_board", "POST", JSONObject(), s.accessToken)
+        if (response.status !in 200..299) {
+            return rankings(context, true).mapIndexed { i, r -> ContributorEntry(i + 1, r.name, "", 0, r.score, r.score, false) }
+        }
+        val rows = JSONArray(response.body)
+        return (0 until rows.length()).mapNotNull { i -> rows.optJSONObject(i)?.let {
+            ContributorEntry(it.optInt("rank"), it.cleanString("display_name"), it.cleanString("avatar_url"),
+                it.optInt("points"), it.optInt("tags"), it.optInt("check_ins"), it.optBoolean("is_me"))
+        } }
+    }
+
+    fun placeBoard(context: Context): List<PlaceEntry> {
+        val s = currentSession(context) ?: return emptyList()
+        val response = request("/rest/v1/rpc/weekly_place_board", "POST", JSONObject(), s.accessToken)
+        if (response.status !in 200..299) {
+            return rankings(context, false).mapIndexed { i, r -> PlaceEntry(i + 1, 0, r.name, r.place, null, r.score) }
+        }
+        val rows = JSONArray(response.body)
+        return (0 until rows.length()).mapNotNull { i -> rows.optJSONObject(i)?.let {
+            PlaceEntry(it.optInt("rank"), it.optLong("place_id"), it.cleanString("name"), it.cleanString("address"),
+                it.cleanString("image_url").ifBlank { null }, it.optInt("check_ins"))
+        } }
+    }
+
+    private fun JSONObject.cleanString(key: String): String = optString(key).takeUnless { it == "null" }.orEmpty()
+    private fun JSONObject.strings(key: String): List<String> = optJSONArray(key)?.let { a ->
+        (0 until a.length()).mapNotNull { a.optString(it).takeIf { v -> v.isNotBlank() && v != "null" } }
+    } ?: emptyList()
 
     fun signIn(context: Context, email: String, password: String): Session {
         val result = request("/auth/v1/token?grant_type=password", "POST", JSONObject()
@@ -90,13 +211,13 @@ object Where2GoBackend {
 
     fun profile(context: Context): Profile? {
         val s = currentSession(context) ?: return null
-        val response = request("/rest/v1/profiles?select=id,display_name,email,username,bio,role,avatar_url,points&id=eq.${s.userId}&limit=1",
+        val response = request("/rest/v1/profiles?select=id,display_name,email,username,bio,role,avatar_url,points,created_at&id=eq.${s.userId}&limit=1",
             "GET", null, s.accessToken)
         ensureSuccess(response, "Profil gagal dimuat.")
         val row = JSONArray(response.body).optJSONObject(0) ?: return null
         return Profile(row.optString("id"), row.optString("display_name", "Pengguna Where2Go"),
-            row.optString("email"), row.optString("username"), row.optString("bio"), row.optString("role", "user"),
-            row.optString("avatar_url"), row.optInt("points"))
+            row.cleanString("email"), row.cleanString("username"), row.cleanString("bio"), row.optString("role", "user"),
+            row.cleanString("avatar_url"), row.optInt("points"), row.cleanString("created_at"))
     }
 
     fun favoritePlaceIds(context: Context): Set<Int> {

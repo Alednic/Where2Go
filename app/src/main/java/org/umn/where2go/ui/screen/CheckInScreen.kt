@@ -250,7 +250,7 @@ private fun ChoiceChip(
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Text(label, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge,
-                color = if (selected) accent else Color(0xFF1B1B1B))
+                color = if (selected) accent else InkDark)
             if (selected) Icon(Icons.Filled.Check, null, Modifier.size(14.dp), tint = accent)
         }
     }

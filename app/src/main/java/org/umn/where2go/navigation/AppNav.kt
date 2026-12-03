@@ -3,6 +3,9 @@ package org.umn.where2go.navigation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -65,6 +68,7 @@ fun AppNav(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val exploreVm: ExploreViewModel = viewModel()
+    var directionsTarget by remember { mutableStateOf<Int?>(null) }
 
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
@@ -145,7 +149,10 @@ fun AppNav(
                 bottomBar = bottomBar,
                 places = exploreVm.places,
                 onPlaceClick = { id -> navController.navigate(Routes.detail(id)) },
-                onLocationFound = exploreVm::updateUserLocation
+                onLocationFound = exploreVm::updateUserLocation,
+                directionsPlaceId = directionsTarget,
+                onDirectionsHandled = { directionsTarget = null },
+                onCheckIn = { id -> navController.navigate(Routes.checkIn(id)) }
             )
         }
 
@@ -191,6 +198,11 @@ fun AppNav(
                 },
                 onCheckIn = {
                     navController.navigate(Routes.checkIn(id))
+                },
+                onDirections = {
+                    // Buka tab Map lalu langsung hitung rute ke tempat ini.
+                    directionsTarget = id
+                    navController.navigateToTab(Routes.MAP)
                 }
             )
         }

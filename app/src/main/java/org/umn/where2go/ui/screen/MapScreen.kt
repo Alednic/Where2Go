@@ -58,6 +58,11 @@ import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.Marker
+import org.osmdroid.views.overlay.Polyline
+import org.osmdroid.util.BoundingBox
+import org.umn.where2go.data.RoutingRepository
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.graphics.toArgb
 import org.osmdroid.views.overlay.mylocation.GpsMyLocationProvider
 import org.osmdroid.views.overlay.mylocation.MyLocationNewOverlay
 import org.umn.where2go.data.DeviceLocationProvider
@@ -80,7 +85,10 @@ fun MapScreen(
     bottomBar: @Composable () -> Unit,
     places: List<Place>,
     onPlaceClick: (Int) -> Unit,
-    onLocationFound: (Double, Double) -> Unit
+    onLocationFound: (Double, Double) -> Unit,
+    directionsPlaceId: Int? = null,
+    onDirectionsHandled: () -> Unit = {},
+    onCheckIn: (Int) -> Unit = {}
 ) {
     val context = LocalContext.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -96,6 +104,59 @@ fun MapScreen(
     var results by remember { mutableStateOf<List<OSMPlace>>(emptyList()) }
     var isSearching by remember { mutableStateOf(false) }
     var searchMessage by remember { mutableStateOf<String?>(null) }
+
+    // ---------- Petunjuk arah ----------
+    var selected by remember { mutableStateOf<Destination?>(null) }
+    var showRoute by remember { mutableStateOf(false) }
+    var travelMode by remember { mutableStateOf(RoutingRepository.TravelMode.DRIVE) }
+    var route by remember { mutableStateOf<RoutingRepository.Route?>(null) }
+    var routeLoading by remember { mutableStateOf(false) }
+    var routeError by remember { mutableStateOf<String?>(null) }
+    var navigating by remember { mutableStateOf(false) }
+    var arrived by remember { mutableStateOf(false) }
+    var progressIndex by remember { mutableIntStateOf(0) }
+    var offRoute by remember { mutableStateOf(false) }
+    var pendingRoute by remember { mutableStateOf(false) }
+
+    fun hasLocationPermission() =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    /** Ambil posisi sekarang lalu minta rute ke [selected]. */
+    fun computeRoute(from: GeoPoint? = null, keepNavigating: Boolean = false) {
+        val dest = selected ?: return
+        routeLoading = true; routeError = null
+        if (!keepNavigating) { route = null; progressIndex = 0 }
+        val request: (Double, Double) -> Unit = { lat, lon ->
+            scope.launch {
+                try {
+                    route = withContext(Dispatchers.IO) {
+                        RoutingRepository.route(RoutingRepository.LatLon(lat, lon),
+                            RoutingRepository.LatLon(dest.lat, dest.lon), travelMode)
+                    }
+                    progressIndex = 0; offRoute = false
+                } catch (e: Exception) {
+                    routeError = e.message ?: "Rute gagal dimuat. Periksa koneksi internet."
+                }
+                routeLoading = false
+            }
+        }
+        val known = from ?: locationOverlay.myLocation
+        if (known != null) {
+            request(known.latitude, known.longitude)
+        } else {
+            DeviceLocationProvider.requestCurrentLocation(context) { location ->
+                if (location != null) request(location.latitude, location.longitude)
+                else { routeLoading = false; routeError = "Lokasi kamu belum ditemukan. Pastikan GPS aktif." }
+            }
+        }
+    }
+
+    fun clearRoute() {
+        navigating = false; arrived = false; showRoute = false
+        route = null; routeError = null; routeLoading = false; offRoute = false
+        locationOverlay.disableFollowLocation()
+    }
 
     fun focusUserLocation() {
         DeviceLocationProvider.requestCurrentLocation(context) { location ->
@@ -114,11 +175,18 @@ fun MapScreen(
     ) { permissions ->
         val granted = permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
             permissions[Manifest.permission.ACCESS_COARSE_LOCATION] == true
-        if (granted) {
+        if (granted && pendingRoute) {
+            pendingRoute = false
+            locationOverlay.enableMyLocation()
+            computeRoute()
+        } else if (granted) {
             locationOverlay.enableMyLocation()
             locationOverlay.enableFollowLocation()
             focusUserLocation()
         } else {
+            pendingRoute = false
+            routeLoading = false
+            routeError = "Izin lokasi dibutuhkan untuk petunjuk arah."
             searchMessage = "Izin lokasi tidak diberikan."
         }
     }
@@ -148,7 +216,10 @@ fun MapScreen(
                     snippet = listOf(place.cardTags.joinToString(" • "), place.address).filter { it.isNotBlank() }.joinToString("\n")
                     setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
                     setOnMarkerClickListener { _, _ ->
-                        onPlaceClick(place.id)
+                        if (!navigating) {
+                            clearRoute()
+                            selected = Destination(place.name, place.address, latitude, longitude, place.id)
+                        }
                         true
                     }
                 }
@@ -162,6 +233,13 @@ fun MapScreen(
                     icon = ContextCompat.getDrawable(context, R.drawable.ic_map_cafe_pin)
                     snippet = result.address
                     setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                    setOnMarkerClickListener { _, _ ->
+                        if (!navigating) {
+                            clearRoute()
+                            selected = Destination(result.name, result.address, result.latitude, result.longitude, null)
+                        }
+                        true
+                    }
                 }
             )
         }
@@ -170,7 +248,7 @@ fun MapScreen(
             mapView.controller.animateTo(GeoPoint(first.latitude, first.longitude))
             mapView.controller.setZoom(16.0)
         }
-        if (results.isEmpty()) {
+        if (results.isEmpty() && selected == null && !showRoute) {
             places.firstOrNull { it.latitude != null && it.longitude != null }?.let { firstPlace ->
                 mapView.controller.setCenter(GeoPoint(firstPlace.latitude!!, firstPlace.longitude!!))
                 mapView.controller.setZoom(14.0)
@@ -225,6 +303,97 @@ fun MapScreen(
         }
     }
 
+    fun startDirections() {
+        showRoute = true
+        if (hasLocationPermission()) {
+            locationOverlay.enableMyLocation()
+            computeRoute()
+        } else {
+            pendingRoute = true
+            routeLoading = true
+            locationPermissionLauncher.launch(
+                arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION)
+            )
+        }
+    }
+
+    // Dibuka dari tombol "Arah" di halaman detail tempat.
+    LaunchedEffect(directionsPlaceId, places) {
+        val id = directionsPlaceId ?: return@LaunchedEffect
+        val place = places.firstOrNull { it.id == id } ?: return@LaunchedEffect
+        val lat = place.latitude; val lon = place.longitude
+        onDirectionsHandled()
+        if (lat == null || lon == null) return@LaunchedEffect
+        clearRoute()
+        selected = Destination(place.name, place.address, lat, lon, place.id)
+        mapView.controller.animateTo(GeoPoint(lat, lon))
+        startDirections()
+    }
+
+    // Gambar garis rute + bendera tujuan.
+    LaunchedEffect(route, showRoute, places, results) {
+        mapView.overlays.removeAll { it is Polyline || (it is Marker && it.id == "route-destination") }
+        val current = route
+        if (showRoute && current != null) {
+            val points = current.points.map { GeoPoint(it.lat, it.lon) }
+            // Taruh di bawah penanda tempat supaya penanda tetap bisa diketuk.
+            mapView.overlays.add(1.coerceAtMost(mapView.overlays.size),
+                Polyline(mapView).apply {
+                    setPoints(points)
+                    outlinePaint.color = RouteColor.toArgb()
+                    outlinePaint.strokeWidth = 14f
+                    outlinePaint.strokeCap = android.graphics.Paint.Cap.ROUND
+                    outlinePaint.strokeJoin = android.graphics.Paint.Join.ROUND
+                    setOnClickListener { _, _, _ -> true }
+                })
+            selected?.let { dest ->
+                mapView.overlays.add(Marker(mapView).apply {
+                    id = "route-destination"
+                    position = GeoPoint(dest.lat, dest.lon)
+                    title = dest.name
+                    icon = ContextCompat.getDrawable(context, R.drawable.ic_map_cafe_pin)
+                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                })
+            }
+            if (!navigating) {
+                runCatching {
+                    mapView.zoomToBoundingBox(BoundingBox.fromGeoPoints(points).increaseByScale(1.4f), true, 80)
+                }
+            }
+        }
+        mapView.invalidate()
+    }
+
+    // Navigasi langsung: ikuti posisi, hitung belokan berikutnya, cari rute baru kalau melenceng.
+    LaunchedEffect(navigating) {
+        if (!navigating) return@LaunchedEffect
+        locationOverlay.enableMyLocation()
+        locationOverlay.enableFollowLocation()
+        mapView.controller.setZoom(18.0)
+        var offTicks = 0
+        var lastReroute = 0L
+        while (navigating) {
+            delay(1000)
+            val current = route ?: continue
+            val here = locationOverlay.myLocation ?: continue
+            val (index, distToRoute) = RoutingRepository.nearestPoint(current,
+                RoutingRepository.LatLon(here.latitude, here.longitude), progressIndex)
+            if (distToRoute > 50) {
+                offTicks++
+                if (offTicks >= 3 && System.currentTimeMillis() - lastReroute > 20_000 && !routeLoading) {
+                    offRoute = true
+                    lastReroute = System.currentTimeMillis()
+                    computeRoute(from = GeoPoint(here.latitude, here.longitude), keepNavigating = true)
+                }
+                continue
+            }
+            offTicks = 0; offRoute = false
+            progressIndex = maxOf(progressIndex, index)
+            val remaining = current.cumulative.last() - current.cumulative[progressIndex]
+            if (remaining < 25) { navigating = false; arrived = true }
+        }
+    }
+
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = bottomBar
@@ -238,8 +407,53 @@ fun MapScreen(
                 factory = { mapView },
                 modifier = Modifier.fillMaxSize()
             )
+            val darkMap = org.umn.where2go.ui.theme.LocalDarkTheme.current
+            LaunchedEffect(mapView, darkMap) { mapView.applyMapTheme(darkMap) }
 
-            Column(
+            // Saat navigasi: kartu belokan di atas.
+            val activeRoute = route
+            if (navigating && activeRoute != null) {
+                val stepIdx = activeRoute.steps.indexOfFirst { it.startIndex > progressIndex }
+                    .let { if (it == -1) activeRoute.steps.lastIndex else it }
+                val currentStep = activeRoute.steps.getOrNull(stepIdx)
+                val nextStep = activeRoute.steps.getOrNull(stepIdx + 1)
+                val toTurn = currentStep?.let {
+                    activeRoute.cumulative[it.startIndex.coerceAtMost(activeRoute.cumulative.lastIndex)] -
+                        activeRoute.cumulative[progressIndex]
+                }?.coerceAtLeast(0.0) ?: 0.0
+                val remaining = activeRoute.cumulative.last() - activeRoute.cumulative[progressIndex]
+                val remainingSec = activeRoute.durationSeconds * (remaining / activeRoute.distanceMeters.coerceAtLeast(1.0))
+                Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    NavigationTopCards(currentStep, toTurn, nextStep, remaining, remainingSec)
+                }
+                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 36.dp)) {
+                    NavigationBottomCard(selected ?: Destination("Tujuan", "", 0.0, 0.0, null), remaining, remainingSec, offRoute) {
+                        clearRoute()
+                    }
+                }
+            }
+
+            // Kartu tujuan / pratinjau rute / sudah sampai.
+            if (!navigating) selected?.let { dest ->
+                Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 36.dp)) {
+                    when {
+                        arrived -> ArrivedCard(dest,
+                            onCheckIn = dest.placeId?.let { id -> { clearRoute(); selected = null; onCheckIn(id) } },
+                            onDone = { clearRoute(); selected = null })
+                        showRoute -> RoutePreviewCard(dest, route, routeLoading, routeError, travelMode,
+                            onMode = { if (it != travelMode) { travelMode = it; computeRoute() } },
+                            onStart = { navigating = true },
+                            onRetry = { startDirections() },
+                            onClose = { clearRoute() })
+                        else -> DestinationCard(dest,
+                            onDetail = dest.placeId?.let { id -> { onPlaceClick(id) } },
+                            onDirections = { startDirections() },
+                            onClose = { clearRoute(); selected = null })
+                    }
+                }
+            }
+
+            if (!navigating) Column(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
@@ -351,6 +565,8 @@ fun MapScreen(
                                                 GeoPoint(place.latitude, place.longitude)
                                             )
                                             mapView.controller.setZoom(17.0)
+                                            clearRoute()
+                                            selected = Destination(place.name, place.address, place.latitude, place.longitude, null)
                                         }
                                         .padding(vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically

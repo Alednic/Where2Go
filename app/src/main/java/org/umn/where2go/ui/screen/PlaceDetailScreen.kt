@@ -13,6 +13,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Coffee
+import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.Eco
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -51,13 +52,19 @@ private val GrayText = Color(0xFF6B7280)
 private val GrayLight = Color(0xFF9CA3AF)
 
 @Composable
-fun PlaceDetailScreen(placeId: Int, vm: ExploreViewModel, onBack: () -> Unit, onCheckIn: () -> Unit) {
+fun PlaceDetailScreen(
+    placeId: Int, vm: ExploreViewModel, onBack: () -> Unit, onCheckIn: () -> Unit,
+    onDirections: () -> Unit = {}
+) {
     val context = LocalContext.current
     val place = vm.places.find { it.id == placeId }
     Scaffold(
         contentWindowInsets = WindowInsets(0),
         containerColor = MaterialTheme.colorScheme.background,
-        bottomBar = { if (place != null) CheckInBar(onCheckIn) }
+        bottomBar = {
+            if (place != null) CheckInBar(onCheckIn,
+                onDirections = if (place.latitude != null && place.longitude != null) onDirections else null)
+        }
     ) { padding ->
         if (place == null) {
             Box(Modifier.padding(padding).fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -76,13 +83,29 @@ fun PlaceDetailScreen(placeId: Int, vm: ExploreViewModel, onBack: () -> Unit, on
 }
 
 @Composable
-private fun CheckInBar(onCheckIn: () -> Unit) {
+private fun CheckInBar(onCheckIn: () -> Unit, onDirections: (() -> Unit)?) {
     Surface(color = MaterialTheme.colorScheme.background) {
-        Button(
-            onClick = onCheckIn,
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp).height(52.dp)
-        ) { Text("Check-in di sini", fontWeight = FontWeight.Bold) }
+        Row(
+            Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (onDirections != null) {
+                OutlinedButton(
+                    onClick = onDirections,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.height(52.dp)
+                ) {
+                    Icon(Icons.Filled.Directions, null, Modifier.size(20.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Arah", fontWeight = FontWeight.Bold)
+                }
+            }
+            Button(
+                onClick = onCheckIn,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.weight(1f).height(52.dp)
+            ) { Text("Check-in di sini", fontWeight = FontWeight.Bold) }
+        }
     }
 }
 

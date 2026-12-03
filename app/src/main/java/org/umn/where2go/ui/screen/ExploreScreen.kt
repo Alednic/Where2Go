@@ -17,8 +17,23 @@ import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Savings
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.material.icons.filled.Casino
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import org.umn.where2go.R
+import org.umn.where2go.data.Place
+import org.umn.where2go.data.Vibe
+import org.umn.where2go.data.distanceLabel
+import org.umn.where2go.ui.components.PhotoBox
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -41,6 +56,18 @@ fun ExploreScreen(
 ) {
     val context = LocalContext.current
     LaunchedEffect(vm) { vm.loadFavorites(context) }
+    var surprise by remember { mutableStateOf<Place?>(null) }
+    surprise?.let { picked ->
+        SurpriseDialog(
+            place = picked,
+            onDismiss = { surprise = null },
+            onOpen = { surprise = null; onPlaceClick(picked.id) },
+            onShuffle = {
+                val pool = vm.filteredPlaces
+                surprise = pool.filter { it.id != picked.id }.ifEmpty { pool }.randomOrNull()
+            }
+        )
+    }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = bottomBar
@@ -151,6 +178,13 @@ fun ExploreScreen(
                         ),
                         verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
+                        item(key = "surprise") {
+                            SurpriseMeCard(onClick = {
+                                // Acak dari daftar yang sedang tampil (ikut filter & pencarian).
+                                val pool = vm.filteredPlaces
+                                surprise = pool.filter { it.id != surprise?.id }.ifEmpty { pool }.randomOrNull()
+                            })
+                        }
                         items(
                             vm.filteredPlaces,
                             key = { place -> place.id }
@@ -167,6 +201,62 @@ fun ExploreScreen(
             }
         }
     }
+}
+
+@Composable
+private fun SurpriseMeCard(onClick: () -> Unit) {
+    Surface(onClick = onClick, shape = RoundedCornerShape(16.dp), shadowElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
+        Row(
+            Modifier
+                .background(Brush.horizontalGradient(listOf(Vermilion, Color(0xFFC86DD7), Violet)))
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Surprise Me!", color = Color.White, fontWeight = FontWeight.ExtraBold,
+                        style = MaterialTheme.typography.titleLarge)
+                    Spacer(Modifier.width(6.dp))
+                    Icon(Icons.Filled.Casino, null, tint = Color.White, modifier = Modifier.size(20.dp))
+                }
+                Text("Temukan tempat random seru", color = Color.White.copy(alpha = 0.9f),
+                    style = MaterialTheme.typography.bodySmall)
+            }
+            Image(painterResource(R.drawable.maskot_senang), null, Modifier.size(52.dp), contentScale = ContentScale.Fit)
+        }
+    }
+}
+
+@Composable
+private fun SurpriseDialog(place: Place, onDismiss: () -> Unit, onOpen: () -> Unit, onShuffle: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Image(painterResource(R.drawable.maskot_senang), null, Modifier.size(90.dp), contentScale = ContentScale.Fit) },
+        title = { Text("Gimana kalau ke sini?", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                PhotoBox(place.imageRes, Modifier.fillMaxWidth().height(140.dp), fallback = Violet,
+                    shape = RoundedCornerShape(14.dp), imageUrl = place.imageUrl)
+                Text(place.name, fontWeight = FontWeight.ExtraBold, style = MaterialTheme.typography.titleMedium)
+                if (place.address.isNotBlank()) {
+                    Text(place.address, style = MaterialTheme.typography.bodySmall, maxLines = 2)
+                }
+                Text(
+                    listOf(place.vibe.takeIf { it != Vibe.UNKNOWN }?.label,
+                        place.distanceLabel().takeIf { place.distanceKm >= 0 },
+                        if (place.rating > 0) "★ %.1f".format(place.rating) else null)
+                        .filterNotNull().joinToString(" · "),
+                    style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary
+                )
+            }
+        },
+        confirmButton = { Button(onClick = onOpen) { Text("Lihat Detail") } },
+        dismissButton = {
+            TextButton(onClick = onShuffle) {
+                Icon(Icons.Filled.Casino, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Acak Lagi")
+            }
+        }
+    )
 }
 
 @Composable
@@ -189,8 +279,8 @@ private fun SearchField(
         colors = OutlinedTextFieldDefaults.colors(
             focusedContainerColor = SearchBg,
             unfocusedContainerColor = SearchBg,
-            focusedTextColor = Color(0xFF1B1B1B),
-            unfocusedTextColor = Color(0xFF1B1B1B),
+            focusedTextColor = InkDark,
+            unfocusedTextColor = InkDark,
             unfocusedBorderColor = SearchBorder
         ),
         modifier = modifier.fillMaxWidth()
@@ -203,9 +293,10 @@ private data class PillStyle(
     val icon: ImageVector?
 )
 
+@Composable
 private fun ExploreFilter.style(primary: Color) = when (this) {
     ExploreFilter.ALL ->
-        PillStyle(primary, Peach, null)
+        PillStyle(primary, PeachTint, null)
 
     ExploreFilter.QUIET ->
         PillStyle(ChipTeal, ChipTealBg, Icons.Filled.Eco)
@@ -243,7 +334,7 @@ private fun FilterPill(
                 text = filter.label,
                 fontWeight = FontWeight.Bold,
                 style = MaterialTheme.typography.labelLarge,
-                color = if (selected) Color.White else Color(0xFF1B1B1B)
+                color = if (selected) Color.White else InkDark
             )
 
             style.icon?.let { icon ->

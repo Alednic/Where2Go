@@ -3,10 +3,6 @@ package org.umn.where2go.ui.screen
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.LocationOn
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -46,11 +42,6 @@ fun SplashScreen(onFinished: () -> Unit) {
             Spacer(Modifier.height(32.dp))
 
             Box(Modifier.fillMaxWidth(0.72f)) {
-                Icon(
-                    Icons.Filled.LocationOn, null,
-                    tint = Color(0xFFFF9B6B),
-                    modifier = Modifier.size(44.dp).align(Alignment.TopStart).offset(y = 24.dp)
-                )
                 Image(
                     painterResource(R.drawable.maskot_where2go_peta), "Maskot Where2Go",
                     Modifier.fillMaxWidth(0.8f).align(Alignment.Center),
