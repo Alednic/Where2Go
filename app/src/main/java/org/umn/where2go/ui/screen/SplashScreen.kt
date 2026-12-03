@@ -10,6 +10,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
@@ -41,12 +42,12 @@ fun SplashScreen(onFinished: () -> Unit) {
             )
             Spacer(Modifier.height(4.dp))
 
-            // File maskot punya ruang kosong ±23% di sisi kiri-kanan, jadi gambarnya dibuat 85% lebar layar
-            // supaya badan maskot (±65% layar) sebesar di Figma.
+            // File maskot punya ruang kosong ±23% di sisi kiri-kanan. Supaya badan maskot = 80% lebar layar,
+            // gambarnya selebar layar lalu diperbesar 1,04x (ruang kosongnya yang terpotong, bukan maskotnya).
             Box(Modifier.fillMaxWidth()) {
                 Image(
                     painterResource(R.drawable.maskot_where2go_peta), "Maskot Where2Go",
-                    Modifier.fillMaxWidth(0.85f).align(Alignment.Center),
+                    Modifier.fillMaxWidth().align(Alignment.Center).graphicsLayer(scaleX = 1.04f, scaleY = 1.04f),
                     contentScale = ContentScale.Fit
                 )
             }
