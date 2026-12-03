@@ -171,8 +171,8 @@ private fun MenuButton(icon: ImageVector, label: String, onClick: () -> Unit) {
 
 /* ============================== DAFTARKAN TEMPAT ============================== */
 
-private val CATEGORIES = listOf("Kafe", "Restoran", "Ruang kerja", "Tempat rekreasi", "Lainnya")
-private val MAP_TAGS = listOf("Tenang", "Nugas", "Ramai", "Budget", "Date", "Nongkrong", "Outdoor")
+internal val CATEGORIES = listOf("Kafe", "Restoran", "Ruang kerja", "Tempat rekreasi", "Lainnya")
+internal val MAP_TAGS = listOf("Tenang", "Nugas", "Ramai", "Budget", "Date", "Nongkrong", "Outdoor")
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -380,7 +380,7 @@ internal fun RegisterPlacePage(avatarUrl: String, onBack: () -> Unit, onBackToDa
 private fun buildTermsText() = "Dengan mendaftar kamu menyetujui Syarat & Ketentuan Where2Go."
 
 @Composable
-private fun SelectPill(label: String, selected: Boolean, onClick: () -> Unit) {
+internal fun SelectPill(label: String, selected: Boolean, onClick: () -> Unit) {
     Surface(onClick = onClick, shape = RoundedCornerShape(50),
         color = if (selected) themed(Color(0xFFFFEEE8), Color(0xFF3D241A)) else MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, if (selected) Vermilion else themed(Color(0xFFD9D9D9), Color(0xFF4A3E39)))) {

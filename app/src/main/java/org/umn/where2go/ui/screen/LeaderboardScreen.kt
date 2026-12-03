@@ -111,7 +111,7 @@ private fun RankingHeader(tab: Int, onTab: (Int) -> Unit) {
         Spacer(Modifier.height(14.dp))
         SegmentedTabs(listOf("Top Kontributor", "Top Tempat"), tab, onTab)
         Spacer(Modifier.height(12.dp))
-        Text(if (tab == 0) "Paling banyak nge-tag tempat" else "Paling banyak di-check-in",
+        Text(if (tab == 0) "Paling banyak check-in" else "Paling banyak di-check-in",
             fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
     }
 }
@@ -157,7 +157,7 @@ private fun PodiumColumn(c: ContributorEntry?, place: Int, blockHeight: Dp, colo
             Avatar(c.avatarUrl.ifBlank { null }, avatarSize.value.toInt(), Modifier.border(1.dp, themed(Color.Black, Color(0xFFF3E7E2)), CircleShape))
             Text(c.name + if (c.isMe) " (You)" else "", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("${c.tags} Tags", color = SubtleGray, fontSize = 11.sp)
+            Text("${c.checkIns} Check-in", color = SubtleGray, fontSize = 11.sp)
         } else {
             Box(Modifier.size(avatarSize).clip(CircleShape).background(themed(Color(0xFFF1F1F1), Color(0xFF2C231F))))
             Text("–", fontWeight = FontWeight.ExtraBold, fontSize = 13.sp, color = SubtleGray)
@@ -186,7 +186,7 @@ private fun ContributorRow(c: ContributorEntry) {
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(c.levelText(), color = SubtleGray, fontSize = 11.sp)
             }
-            Text("${c.tags} Tags", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            Text("${c.checkIns} Check-in", fontWeight = FontWeight.Bold, fontSize = 12.sp)
         }
         HorizontalDivider(color = themed(Color(0xFF1C1B1B), Color(0xFFF3E7E2)), thickness = 1.dp)
     }
@@ -205,7 +205,7 @@ private fun CurrentUserCard(me: ContributorEntry) {
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(me.levelText(), color = SubtleGray, fontSize = 11.sp)
             }
-            Text("${me.tags} Tags", color = TitleInk, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            Text("${me.checkIns} Check-in", color = TitleInk, fontWeight = FontWeight.Bold, fontSize = 12.sp)
         }
     }
 }

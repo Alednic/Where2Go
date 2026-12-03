@@ -2,7 +2,7 @@
 -- Aman dijalankan ulang. Jalankan sekali di Supabase SQL Editor.
 begin;
 
--- Top Kontributor minggu ini: diurutkan dari jumlah tag yang diberikan saat check-in.
+-- Top Kontributor minggu ini: diurutkan dari jumlah check-in (jumlah tag hanya untuk penentu seri).
 -- Mengembalikan 50 teratas + baris milik pengguna yang sedang login (is_me) walau di luar 50 besar.
 create or replace function public.weekly_contributor_board()
 returns table (rank bigint, display_name text, avatar_url text, points integer, tags bigint, check_ins bigint, is_me boolean)
@@ -15,7 +15,7 @@ language sql stable security definer set search_path = '' as $$
     where c.created_at >= date_trunc('week', now())
     group by c.user_id
   ), ranked as (
-    select a.*, row_number() over (order by a.tags desc, a.check_ins desc, a.user_id) as rnk
+    select a.*, row_number() over (order by a.check_ins desc, a.tags desc, a.user_id) as rnk
     from agg a
   )
   select r.rnk,

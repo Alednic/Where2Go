@@ -41,10 +41,10 @@ fun SplashScreen(onFinished: () -> Unit) {
             )
             Spacer(Modifier.height(32.dp))
 
-            Box(Modifier.fillMaxWidth(0.72f)) {
+            Box(Modifier.fillMaxWidth(0.82f)) {
                 Image(
                     painterResource(R.drawable.maskot_where2go_peta), "Maskot Where2Go",
-                    Modifier.fillMaxWidth(0.8f).align(Alignment.Center),
+                    Modifier.fillMaxWidth(0.88f).align(Alignment.Center),
                     contentScale = ContentScale.Fit
                 )
             }

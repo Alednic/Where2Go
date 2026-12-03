@@ -134,7 +134,8 @@ internal fun SoftField(
     leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
     visualTransformation: VisualTransformation = VisualTransformation.None,
-    keyboardOptions: androidx.compose.foundation.text.KeyboardOptions = androidx.compose.foundation.text.KeyboardOptions.Default
+    keyboardOptions: androidx.compose.foundation.text.KeyboardOptions = androidx.compose.foundation.text.KeyboardOptions.Default,
+    keyboardActions: androidx.compose.foundation.text.KeyboardActions = androidx.compose.foundation.text.KeyboardActions.Default
 ) {
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (label.isNotBlank()) Text(label, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
@@ -143,7 +144,7 @@ internal fun SoftField(
             placeholder = { Text(placeholder, color = themed(Color(0xFFA9A6B8), Color(0xFF8E8A9E))) },
             singleLine = singleLine, minLines = minLines,
             leadingIcon = leading, trailingIcon = trailing,
-            visualTransformation = visualTransformation, keyboardOptions = keyboardOptions,
+            visualTransformation = visualTransformation, keyboardOptions = keyboardOptions, keyboardActions = keyboardActions,
             shape = RoundedCornerShape(12.dp),
             colors = TextFieldDefaults.colors(
                 focusedContainerColor = FieldBg, unfocusedContainerColor = FieldBg, disabledContainerColor = FieldBg,

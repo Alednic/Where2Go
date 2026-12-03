@@ -22,7 +22,8 @@ class AuthViewModel : ViewModel() {
     var isLoading by mutableStateOf(false); private set
     var errorMessage by mutableStateOf<String?>(null); private set
 
-    private val nameErr get() = if (isRegister) Validators.required(name, "Nama") else null
+    // Sesuai Figma, Sign Up hanya email + password; nama/username diisi di halaman Setup Profil.
+    private val nameErr: String? get() = null
     private val emailErr get() = Validators.email(email)
     private val passErr get() = Validators.password(password)
     val nameError get() = if (submitted || name.isNotEmpty()) nameErr else null
@@ -33,6 +34,7 @@ class AuthViewModel : ViewModel() {
     fun onPassword(v: String) { password = v; errorMessage = null }
     fun togglePassword() { showPassword = !showPassword }
     fun toggleMode() { isRegister = !isRegister; submitted = false; errorMessage = null }
+    fun setMode(register: Boolean) { if (isRegister != register) toggleMode() }
 
     fun submit(context: Context, onSuccess: () -> Unit) {
         submitted = true

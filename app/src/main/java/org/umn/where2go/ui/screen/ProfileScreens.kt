@@ -57,7 +57,7 @@ import org.umn.where2go.ui.theme.LocalDarkTheme
 import org.umn.where2go.ui.theme.Violet
 import java.util.Calendar
 
-internal enum class ProfilePage { HOME, SETTINGS, EDIT, FAVORITES, HELP, ADMIN, DASHBOARD, REGISTER, STATS, TAGS }
+internal enum class ProfilePage { HOME, SETTINGS, EDIT, FAVORITES, HELP, ADMIN, ADMIN_PLACES, DASHBOARD, REGISTER, STATS, TAGS }
 
 private const val LOCAL_PREFS = "where2go_profile_prefs"
 private const val KEY_HISTORY_CLEARED = "history_cleared_at"
@@ -110,6 +110,7 @@ fun ProfileScreen(bottomBar: @Composable () -> Unit, onSignedOut: () -> Unit) {
             profile = profile, onBack = ::back, onEdit = { open(ProfilePage.EDIT) },
             onFavorites = { open(ProfilePage.FAVORITES) }, onHelp = { open(ProfilePage.HELP) },
             onAdmin = { open(ProfilePage.ADMIN) },
+            onAdminPlaces = { open(ProfilePage.ADMIN_PLACES) },
             onClearHistory = {
                 val now = System.currentTimeMillis()
                 context.getSharedPreferences(LOCAL_PREFS, Context.MODE_PRIVATE).edit().putLong(KEY_HISTORY_CLEARED, now).apply()
@@ -123,6 +124,7 @@ fun ProfileScreen(bottomBar: @Composable () -> Unit, onSignedOut: () -> Unit) {
             onSaved = { updated, prefs -> profile = updated; preferences = prefs; back() }
         )
         ProfilePage.FAVORITES -> FavoritesPage(onBack = ::back)
+        ProfilePage.ADMIN_PLACES -> AdminPlacesPage(onBack = ::back)
         ProfilePage.HELP -> HelpPage(onBack = ::back)
         ProfilePage.ADMIN -> Scaffold(containerColor = MaterialTheme.colorScheme.background) { padding ->
             Column(Modifier.padding(padding).fillMaxSize()) {
@@ -373,6 +375,7 @@ private fun SettingsPage(
     onFavorites: () -> Unit,
     onHelp: () -> Unit,
     onAdmin: () -> Unit,
+    onAdminPlaces: () -> Unit,
     onClearHistory: () -> Unit,
     onSignOut: () -> Unit
 ) {
@@ -419,7 +422,10 @@ private fun SettingsPage(
                     }
                 }
                 SettingItem(Icons.Filled.History, "Clear History") { confirmHistory = true }
-                if (profile?.role == "admin") SettingItem(Icons.Filled.AdminPanelSettings, "Peninjauan Admin", onAdmin)
+                if (profile?.role == "admin") {
+                    SettingItem(Icons.Filled.AdminPanelSettings, "Peninjauan Admin", onAdmin)
+                    SettingItem(Icons.Filled.EditLocationAlt, "Kelola Tempat (Admin)", onAdminPlaces)
+                }
                 SettingItem(Icons.Filled.Logout, "Log Out", onSignOut)
             }
             TextButton(onClick = onHelp, modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 12.dp)) {

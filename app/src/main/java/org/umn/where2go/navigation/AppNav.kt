@@ -16,13 +16,18 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import org.umn.where2go.ui.screen.AuthScreen
+import org.umn.where2go.ui.screen.*
+import org.umn.where2go.viewmodel.AuthViewModel
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
+import androidx.compose.runtime.saveable.rememberSaveable
 import org.umn.where2go.ui.screen.BottomNavBar
 import org.umn.where2go.ui.screen.CheckInScreen
 import org.umn.where2go.ui.screen.ExploreScreen
 import org.umn.where2go.ui.screen.LeaderboardScreen
 import org.umn.where2go.ui.screen.MapScreen
-import org.umn.where2go.ui.screen.PermissionScreen
 import org.umn.where2go.ui.screen.PlaceDetailScreen
 import org.umn.where2go.ui.screen.PlaceholderScreen
 import org.umn.where2go.ui.screen.ProfileScreen
@@ -35,8 +40,16 @@ import kotlinx.coroutines.withContext
 
 object Routes {
     const val SPLASH = "splash"
+    const val ONBOARDING = "onboarding"
     const val AUTH = "auth"
+    const val SIGN_UP = "sign_up"
+    const val FORGOT = "forgot_password"
+    const val RESET = "reset_password"
+    const val SETUP_PROFILE = "setup_profile"
     const val PERMISSION = "permission"
+    const val LOCATION_SEARCH = "location_search"
+    const val PREFERENCE = "preference"
+    const val TUTORIAL = "tutorial"
     const val MAP = "map"
     const val EXPLORE = "explore"
     const val LEADERBOARD = "leaderboard"
@@ -62,12 +75,54 @@ private fun NavHostController.navigateToTab(route: String) {
 @Composable
 fun AppNav(
     darkTheme: Boolean,
-    onThemeChange: (Boolean) -> Unit
+    onThemeChange: (Boolean) -> Unit,
+    recovery: PasswordRecovery? = null,
+    onRecoveryHandled: () -> Unit = {}
 ) {
     val navController = rememberNavController()
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val exploreVm: ExploreViewModel = viewModel()
+    val authVm: AuthViewModel = viewModel()
+    val settings = remember { context.getSharedPreferences("where2go_settings", Context.MODE_PRIVATE) }
+    // Halaman tujuan setelah izin/lokasi manual: Explore (login biasa) atau Preferensi (akun baru).
+    var afterLocation by rememberSaveable { mutableStateOf(Routes.EXPLORE) }
+    var activeRecovery by remember { mutableStateOf<PasswordRecovery?>(null) }
+
+    fun goAfterLocation() {
+        val target = afterLocation
+        navController.navigate(target) {
+            if (target == Routes.EXPLORE) popUpTo(0) { inclusive = true }
+            else popUpTo(Routes.PERMISSION) { inclusive = true }
+        }
+    }
+
+    // Setelah Sign In / Sign Up: akun baru (belum punya username) masuk ke Setup Profil dulu.
+    val afterAuth: () -> Unit = {
+        scope.launch {
+            val profile = withContext(Dispatchers.IO) { runCatching { Where2GoBackend.profile(context) }.getOrNull() }
+            val locationGranted = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) ==
+                PackageManager.PERMISSION_GRANTED
+            when {
+                profile != null && profile.username.isBlank() ->
+                    navController.navigate(Routes.SETUP_PROFILE) { popUpTo(0) { inclusive = true } }
+                locationGranted -> navController.navigate(Routes.EXPLORE) { popUpTo(0) { inclusive = true } }
+                else -> {
+                    afterLocation = Routes.EXPLORE
+                    navController.navigate(Routes.PERMISSION) { popUpTo(0) { inclusive = true } }
+                }
+            }
+        }
+    }
+
+    // Dibuka dari link reset password di email.
+    LaunchedEffect(recovery) {
+        if (recovery != null) {
+            activeRecovery = recovery
+            onRecoveryHandled()
+            navController.navigate(Routes.RESET) { launchSingleTop = true }
+        }
+    }
     var directionsTarget by remember { mutableStateOf<Int?>(null) }
 
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -111,39 +166,83 @@ fun AppNav(
                         val hasSession = withContext(Dispatchers.IO) {
                             Where2GoBackend.currentSession(context)?.isAnonymous == false
                         }
-                        navController.navigate(if (hasSession) Routes.EXPLORE else Routes.AUTH) {
-                            popUpTo(Routes.SPLASH) { inclusive = true }
+                        val next = when {
+                            hasSession -> Routes.EXPLORE
+                            settings.getBoolean("onboarding_done", false) -> Routes.AUTH
+                            else -> Routes.ONBOARDING
                         }
+                        navController.navigate(next) { popUpTo(Routes.SPLASH) { inclusive = true } }
                     }
                 }
             )
+        }
+
+        composable(Routes.ONBOARDING) {
+            OnboardingScreen(onDone = {
+                settings.edit().putBoolean("onboarding_done", true).apply()
+                navController.navigate(Routes.AUTH) { popUpTo(Routes.ONBOARDING) { inclusive = true } }
+            })
         }
 
         composable(Routes.AUTH) {
-            AuthScreen(
-                onAuthenticated = {
-                    navController.navigate(Routes.PERMISSION) {
-                        popUpTo(Routes.AUTH) {
-                            inclusive = true
-                        }
-                    }
-                }
-            )
+            SignInScreen(authVm, onAuthenticated = afterAuth,
+                onSignUp = { navController.navigate(Routes.SIGN_UP) },
+                onForgot = { navController.navigate(Routes.FORGOT) })
+        }
+
+        composable(Routes.SIGN_UP) {
+            SignUpScreen(authVm, onAuthenticated = afterAuth, onBack = { navController.popBackStack() })
+        }
+
+        composable(Routes.FORGOT) {
+            ForgotPasswordScreen(initialEmail = authVm.email, onBack = { navController.popBackStack() })
+        }
+
+        composable(Routes.RESET) {
+            ResetPasswordScreen(recoveryToken = activeRecovery?.accessToken, linkError = activeRecovery?.error,
+                onDone = {
+                    activeRecovery = null
+                    navController.navigate(Routes.AUTH) { popUpTo(0) { inclusive = true } }
+                })
+        }
+
+        composable(Routes.SETUP_PROFILE) {
+            SetupProfileScreen(onDone = {
+                afterLocation = Routes.PREFERENCE
+                navController.navigate(Routes.PERMISSION) { popUpTo(Routes.SETUP_PROFILE) { inclusive = true } }
+            })
         }
 
         composable(Routes.PERMISSION) {
-            PermissionScreen(
+            AllowLocationScreen(
                 onLocationFound = exploreVm::updateUserLocation,
-                onContinue = {
-                    navController.navigate(Routes.EXPLORE) {
-                        popUpTo(Routes.PERMISSION) {
-                            inclusive = true
-                        }
-                    }
+                onContinue = { goAfterLocation() },
+                onManual = { navController.navigate(Routes.LOCATION_SEARCH) }
+            )
+        }
+
+        composable(Routes.LOCATION_SEARCH) {
+            LocationSearchScreen(
+                onBack = { navController.popBackStack() },
+                onLocationChosen = { lat, lon ->
+                    exploreVm.updateUserLocation(lat, lon)
+                    goAfterLocation()
                 }
             )
         }
 
+        composable(Routes.PREFERENCE) {
+            PreferenceSetupScreen(
+                onBack = { navController.popBackStack() },
+                onDone = { navController.navigate(Routes.TUTORIAL) }
+            )
+        }
+
+        composable(Routes.TUTORIAL) {
+            CheckInTutorialScreen(onStart = {
+                navController.navigate(Routes.EXPLORE) { popUpTo(0) { inclusive = true } }
+            })
+        }
         composable(Routes.MAP) {
             MapScreen(
                 bottomBar = bottomBar,
@@ -231,3 +330,6 @@ fun AppNav(
 
 
 
+
+/** Token dari link reset password (atau pesan error kalau linknya tidak valid). */
+data class PasswordRecovery(val accessToken: String?, val error: String?)

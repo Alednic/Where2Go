@@ -108,6 +108,49 @@ object Where2GoBackend {
             .mapIndexed { index, id -> id to index + 1 }.toMap()
     }
 
+    /** Data lengkap satu tempat untuk form edit admin. */
+    data class EditablePlace(
+        val id: Long, val name: String, val address: String, val phone: String, val category: String,
+        val description: String, val openingHours: String, val imageUrl: String?, val facilities: List<String>,
+        val cardTags: List<String>, val minOrder: Int, val priceLevel: String, val latitude: Double?, val longitude: Double?
+    )
+
+    fun adminPlaces(context: Context): List<EditablePlace> {
+        val s = requireSession(context)
+        val response = request("/rest/v1/places?select=id,name,address,phone,category,description,opening_hours,image_url," +
+            "facilities,card_tags,min_order,price_level,latitude,longitude&order=name.asc", "GET", null, s.accessToken)
+        ensureSuccess(response, "Daftar tempat gagal dimuat.")
+        val rows = JSONArray(response.body)
+        return (0 until rows.length()).mapNotNull { i -> rows.optJSONObject(i)?.let { r ->
+            EditablePlace(
+                r.optLong("id"), r.cleanString("name"), r.cleanString("address"), r.cleanString("phone"),
+                r.cleanString("category").ifBlank { "Lainnya" }, r.cleanString("description"), r.cleanString("opening_hours"),
+                r.cleanString("image_url").ifBlank { null }, r.strings("facilities"), r.strings("card_tags"),
+                r.optInt("min_order"), r.cleanString("price_level").ifBlank { "MEDIUM" },
+                r.optDouble("latitude", Double.NaN).takeUnless { it.isNaN() },
+                r.optDouble("longitude", Double.NaN).takeUnless { it.isNaN() }
+            )
+        } }
+    }
+
+    /** Simpan perubahan tempat. Server menolak kalau yang login bukan admin. */
+    fun adminUpdatePlace(context: Context, place: EditablePlace) {
+        val s = requireSession(context)
+        val body = JSONObject()
+            .put("name", place.name.trim()).put("address", place.address.trim()).put("phone", place.phone.trim())
+            .put("category", place.category).put("description", place.description.trim())
+            .put("opening_hours", place.openingHours.trim()).put("image_url", place.imageUrl ?: JSONObject.NULL)
+            .put("facilities", JSONArray(place.facilities)).put("card_tags", JSONArray(place.cardTags))
+            .put("min_order", place.minOrder).put("price_level", place.priceLevel)
+            .put("latitude", place.latitude ?: JSONObject.NULL).put("longitude", place.longitude ?: JSONObject.NULL)
+        val response = request("/rest/v1/rpc/admin_update_place", "POST",
+            JSONObject().put("target_id", place.id).put("changes", body), s.accessToken)
+        if (response.status == 404 || response.body.contains("admin_update_place")) {
+            throw IOException("Fitur edit belum aktif. Jalankan supabase/admin_edit_places_migration.sql di Supabase SQL Editor.")
+        }
+        ensureSuccess(response, "Perubahan tempat gagal disimpan.")
+    }
+
     data class ContributorEntry(val rank: Int, val name: String, val avatarUrl: String, val points: Int,
                                 val tags: Int, val checkIns: Int, val isMe: Boolean)
     data class PlaceEntry(val rank: Int, val placeId: Long, val name: String, val address: String, val imageUrl: String?, val checkIns: Int)
@@ -158,6 +201,22 @@ object Where2GoBackend {
         // Supabase may require email confirmation; in that case it returns a user but no tokens.
         if (json.optString("access_token").isBlank()) return null
         return saveSession(context, json)
+    }
+
+    /** Link reset password dari email akan membuka aplikasi lewat alamat ini. */
+    const val RESET_REDIRECT = "where2go://reset-password"
+
+    /** Kirim email berisi link reset password. */
+    fun sendPasswordReset(email: String) {
+        val redirect = URLEncoder.encode(RESET_REDIRECT, Charsets.UTF_8.name())
+        val result = request("/auth/v1/recover?redirect_to=$redirect", "POST", JSONObject().put("email", email.trim()), null)
+        ensureSuccess(result, "Email reset password gagal dikirim.")
+    }
+
+    /** Simpan password baru memakai token sementara dari link reset password. */
+    fun setNewPassword(recoveryAccessToken: String, newPassword: String) {
+        val result = request("/auth/v1/user", "PUT", JSONObject().put("password", newPassword), recoveryAccessToken)
+        ensureSuccess(result, "Password gagal diubah. Link mungkin sudah kedaluwarsa, minta link baru.")
     }
 
     fun signOut(context: Context) {
