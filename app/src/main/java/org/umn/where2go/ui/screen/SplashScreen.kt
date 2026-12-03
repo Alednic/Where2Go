@@ -39,16 +39,17 @@ fun SplashScreen(onFinished: () -> Unit) {
                 "Where2Go", color = Color.White,
                 style = MaterialTheme.typography.displayMedium
             )
-            Spacer(Modifier.height(32.dp))
+            Spacer(Modifier.height(4.dp))
 
-            Box(Modifier.fillMaxWidth(0.82f)) {
+            // File maskot punya ruang kosong ±23% di sisi kiri-kanan, jadi gambarnya dibuat 85% lebar layar
+            // supaya badan maskot (±65% layar) sebesar di Figma.
+            Box(Modifier.fillMaxWidth()) {
                 Image(
                     painterResource(R.drawable.maskot_where2go_peta), "Maskot Where2Go",
-                    Modifier.fillMaxWidth(0.88f).align(Alignment.Center),
+                    Modifier.fillMaxWidth(0.85f).align(Alignment.Center),
                     contentScale = ContentScale.Fit
                 )
             }
-            Spacer(Modifier.height(28.dp))
 
             Text(
                 "Find your vibe. Find your space.", color = Color.White,
