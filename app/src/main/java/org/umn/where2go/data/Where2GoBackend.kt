@@ -112,13 +112,16 @@ object Where2GoBackend {
     data class EditablePlace(
         val id: Long, val name: String, val address: String, val phone: String, val category: String,
         val description: String, val openingHours: String, val imageUrl: String?, val facilities: List<String>,
-        val cardTags: List<String>, val minOrder: Int, val priceLevel: String, val latitude: Double?, val longitude: Double?
+        val cardTags: List<String>, val minOrder: Int, val priceLevel: String, val latitude: Double?, val longitude: Double?,
+        val isActive: Boolean = true,
+        val priceMin: Int? = null,
+        val priceMax: Int? = null
     )
 
     fun adminPlaces(context: Context): List<EditablePlace> {
         val s = requireSession(context)
-        val response = request("/rest/v1/places?select=id,name,address,phone,category,description,opening_hours,image_url," +
-            "facilities,card_tags,min_order,price_level,latitude,longitude&order=name.asc", "GET", null, s.accessToken)
+        // select=* supaya tetap jalan walau kolom is_active belum dibuat.
+        val response = request("/rest/v1/places?select=*&order=name.asc", "GET", null, s.accessToken)
         ensureSuccess(response, "Daftar tempat gagal dimuat.")
         val rows = JSONArray(response.body)
         return (0 until rows.length()).mapNotNull { i -> rows.optJSONObject(i)?.let { r ->
@@ -128,9 +131,84 @@ object Where2GoBackend {
                 r.cleanString("image_url").ifBlank { null }, r.strings("facilities"), r.strings("card_tags"),
                 r.optInt("min_order"), r.cleanString("price_level").ifBlank { "MEDIUM" },
                 r.optDouble("latitude", Double.NaN).takeUnless { it.isNaN() },
-                r.optDouble("longitude", Double.NaN).takeUnless { it.isNaN() }
+                r.optDouble("longitude", Double.NaN).takeUnless { it.isNaN() },
+                r.optBoolean("is_active", true),
+                r.optInt("price_min", -1).takeIf { it >= 0 && !r.isNull("price_min") },
+                r.optInt("price_max", -1).takeIf { it >= 0 && !r.isNull("price_max") }
             )
         } }
+    }
+
+    /* ---------- Status & hapus tempat (admin atau pemilik) ---------- */
+
+    private fun rpcOrExplain(context: Context, name: String, body: JSONObject, fallback: String): HttpResult {
+        val s = requireSession(context)
+        val response = request("/rest/v1/rpc/$name", "POST", body, s.accessToken)
+        if (response.status == 404 || (response.status !in 200..299 && response.body.contains(name))) {
+            throw IOException("Fitur ini belum aktif. Jalankan supabase/places_status_subscription_migration.sql di Supabase.")
+        }
+        ensureSuccess(response, fallback)
+        return response
+    }
+
+    fun setPlaceActive(context: Context, placeId: Long, active: Boolean) {
+        rpcOrExplain(context, "set_place_active", JSONObject().put("target_id", placeId).put("active", active),
+            "Status tempat gagal diubah.")
+    }
+
+    fun deletePlace(context: Context, placeId: Long) {
+        rpcOrExplain(context, "delete_place", JSONObject().put("target_id", placeId), "Tempat gagal dihapus.")
+    }
+
+    fun cancelSubmission(context: Context, submissionId: Long) {
+        val s = requireSession(context)
+        val response = request("/rest/v1/place_submissions?id=eq.$submissionId", "DELETE", null, s.accessToken)
+        ensureSuccess(response, "Pendaftaran gagal dibatalkan.")
+    }
+
+    /**
+     * Isi "Tempat Anda" di Dashboard: tempat yang sudah tayang diambil dari tabel places (jadi ikut berubah
+     * kalau admin mengedit), ditambah pendaftaran yang masih menunggu atau ditolak.
+     */
+    data class OwnedPlace(val placeId: Long?, val submissionId: Long?, val name: String, val address: String,
+                          val status: String, val imageUrl: String?)
+
+    fun myOwnedPlaces(context: Context): List<OwnedPlace> {
+        val s = currentSession(context) ?: return emptyList()
+        val placesRes = request("/rest/v1/places?select=*&owner_id=eq.${s.userId}&order=name.asc", "GET", null, s.accessToken)
+        ensureSuccess(placesRes, "Tempat usaha gagal dimuat.")
+        val placeRows = JSONArray(placesRes.body)
+        val live = (0 until placeRows.length()).mapNotNull { i -> placeRows.optJSONObject(i)?.let {
+            OwnedPlace(it.optLong("id"), null, it.cleanString("name"), it.cleanString("address"),
+                if (it.optBoolean("is_active", true)) "ACTIVE" else "INACTIVE", it.cleanString("image_url").ifBlank { null })
+        } }
+        val subRes = request("/rest/v1/place_submissions?select=id,name,address,status,image_url&owner_id=eq.${s.userId}" +
+            "&status=neq.APPROVED&order=created_at.desc", "GET", null, s.accessToken)
+        ensureSuccess(subRes, "Pendaftaran gagal dimuat.")
+        val subRows = JSONArray(subRes.body)
+        val pending = (0 until subRows.length()).mapNotNull { i -> subRows.optJSONObject(i)?.let {
+            OwnedPlace(null, it.optLong("id"), it.cleanString("name"), it.cleanString("address"),
+                it.cleanString("status"), it.cleanString("image_url").ifBlank { null })
+        } }
+        return pending + live
+    }
+
+    /* ---------- Langganan Partner Pro ---------- */
+
+    /** Tanggal berakhir langganan (ISO) kalau masih aktif, null kalau belum berlangganan. */
+    fun partnerSubscriptionExpiry(context: Context): String? {
+        val s = currentSession(context) ?: return null
+        val response = request("/rest/v1/partner_subscriptions?select=expires_at&user_id=eq.${s.userId}" +
+            "&expires_at=gt.now&limit=1", "GET", null, s.accessToken)
+        if (response.status !in 200..299) return null
+        return JSONArray(response.body).optJSONObject(0)?.cleanString("expires_at")?.ifBlank { null }
+    }
+
+    /** MODE DEMO: langsung aktif tanpa pembayaran. Mengembalikan tanggal berakhir (ISO). */
+    fun startPartnerSubscription(context: Context, plan: String): String {
+        val response = rpcOrExplain(context, "start_partner_subscription", JSONObject().put("plan_code", plan),
+            "Langganan gagal diaktifkan.")
+        return response.body.trim().trim('"')
     }
 
     /** Simpan perubahan tempat. Server menolak kalau yang login bukan admin. */
@@ -143,6 +221,7 @@ object Where2GoBackend {
             .put("facilities", JSONArray(place.facilities)).put("card_tags", JSONArray(place.cardTags))
             .put("min_order", place.minOrder).put("price_level", place.priceLevel)
             .put("latitude", place.latitude ?: JSONObject.NULL).put("longitude", place.longitude ?: JSONObject.NULL)
+            .put("price_min", place.priceMin ?: JSONObject.NULL).put("price_max", place.priceMax ?: JSONObject.NULL)
         val response = request("/rest/v1/rpc/admin_update_place", "POST",
             JSONObject().put("target_id", place.id).put("changes", body), s.accessToken)
         if (response.status == 404 || response.body.contains("admin_update_place")) {
@@ -317,17 +396,79 @@ object Where2GoBackend {
                         "LIVELY" -> org.umn.where2go.data.Vibe.LIVELY
                         else -> org.umn.where2go.data.Vibe.UNKNOWN
                     },
-                    comment = row.optString("comment"), timeAgo = createdAt.take(10)
+                    comment = row.cleanString("comment"), timeAgo = createdAt,
+                    photoUrl = row.cleanString("photo_url").ifBlank { null },
+                    points = row.optInt("points_earned", 10),
+                    rating = row.optInt("place_rating", 0).takeIf { it in 1..5 }
                 )
             }
         }
     }
 
     fun uploadProfilePhoto(context: Context, uri: Uri): String = uploadPhoto(context, uri, "profile-photos")
+    fun uploadCheckInPhoto(context: Context, uri: Uri): String = uploadPhoto(context, uri, "checkin-photos")
+
+    /* ---------- Feedback ke developer ---------- */
+
+    data class Feedback(
+        val id: Long, val category: String, val rating: Int?, val message: String, val screenshotUrl: String?,
+        val placeId: Int?, val placeName: String?, val status: String, val reply: String?, val createdAt: String,
+        val deviceInfo: String, val appVersion: String
+    )
+    data class FeedbackSummary(val total: Int, val newCount: Int, val bugs: Int, val ideas: Int, val placeReports: Int,
+                               val avgRating: Double?, val ratingCount: Int)
+
+    fun submitFeedback(context: Context, category: String, rating: Int?, message: String,
+                       screenshot: Uri?, placeId: Int? = null) {
+        val s = requireSession(context)
+        val shot = screenshot?.let { uploadPhoto(context, it, "feedback-screenshots") }
+        val body = JSONObject().put("user_id", s.userId).put("category", category)
+            .put("rating", rating ?: JSONObject.NULL).put("message", message.trim())
+            .put("screenshot_url", shot ?: JSONObject.NULL).put("place_id", placeId ?: JSONObject.NULL)
+            .put("app_version", "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+            .put("device_info", "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT})")
+        val response = request("/rest/v1/app_feedback", "POST", body, s.accessToken, "return=minimal")
+        if (response.status == 404 || response.body.contains("app_feedback")) {
+            throw IOException("Fitur masukan belum aktif. Jalankan supabase/reviews_budget_feedback_migration.sql di Supabase.")
+        }
+        ensureSuccess(response, "Masukan gagal dikirim.")
+    }
+
+    /** Masukan milik pengguna sendiri; untuk admin semua masukan (RLS yang menentukan). */
+    fun feedbackList(context: Context): List<Feedback> {
+        val s = requireSession(context)
+        val response = request("/rest/v1/app_feedback?select=*,places(name)&order=created_at.desc&limit=200",
+            "GET", null, s.accessToken)
+        ensureSuccess(response, "Masukan gagal dimuat.")
+        val rows = JSONArray(response.body)
+        return (0 until rows.length()).mapNotNull { i -> rows.optJSONObject(i)?.let { r ->
+            Feedback(r.optLong("id"), r.cleanString("category"), r.optInt("rating", 0).takeIf { it in 1..5 },
+                r.cleanString("message"), r.cleanString("screenshot_url").ifBlank { null },
+                r.optInt("place_id", -1).takeIf { it >= 0 && !r.isNull("place_id") },
+                r.optJSONObject("places")?.cleanString("name")?.ifBlank { null },
+                r.cleanString("status"), r.cleanString("admin_reply").ifBlank { null }, r.cleanString("created_at"),
+                r.cleanString("device_info"), r.cleanString("app_version"))
+        } }
+    }
+
+    fun respondFeedback(context: Context, id: Long, status: String, reply: String) {
+        rpcOrExplain(context, "admin_respond_feedback",
+            JSONObject().put("feedback_id", id).put("new_status", status).put("reply", reply), "Balasan gagal disimpan.")
+    }
+
+    fun feedbackSummary(context: Context): FeedbackSummary? {
+        val s = requireSession(context)
+        val response = request("/rest/v1/rpc/feedback_summary", "POST", JSONObject(), s.accessToken)
+        if (response.status !in 200..299) return null
+        val r = JSONArray(response.body).optJSONObject(0) ?: return null
+        return FeedbackSummary(r.optInt("total"), r.optInt("new_count"), r.optInt("bug_count"), r.optInt("idea_count"),
+            r.optInt("place_count"), r.optDouble("avg_rating", Double.NaN).takeUnless { it.isNaN() }, r.optInt("rating_count"))
+    }
 
     fun submitBusiness(context: Context, name: String, category: String, address: String,
                        phone: String, description: String, openingHours: String, facilities: Set<String>,
-                       cardTags: Set<String>, minOrder: Int, latitude: Double?, longitude: Double?, imageUrl: String?) {
+                       cardTags: Set<String>, minOrder: Int, latitude: Double?, longitude: Double?, imageUrl: String?,
+                       priceMin: Int? = null, priceMax: Int? = null) {
         val s = requireSession(context)
         val body = JSONObject().put("owner_id", s.userId).put("name", name.trim())
             .put("category", category).put("address", address.trim()).put("phone", phone.trim())
@@ -339,6 +480,9 @@ object Where2GoBackend {
             .put("image_url", imageUrl ?: JSONObject.NULL)
             .put("latitude", latitude ?: JSONObject.NULL).put("longitude", longitude ?: JSONObject.NULL)
             .put("status", "PENDING")
+        // Range budget hanya dikirim kalau diisi, supaya tetap jalan sebelum migration dijalankan.
+        if (priceMin != null) body.put("price_min", priceMin)
+        if (priceMax != null) body.put("price_max", priceMax)
         val response = request("/rest/v1/place_submissions", "POST", body, s.accessToken, "return=minimal")
         ensureSuccess(response, "Pendaftaran tempat gagal disimpan.")
     }

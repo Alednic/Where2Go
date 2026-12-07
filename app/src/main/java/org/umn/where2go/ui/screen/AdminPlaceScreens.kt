@@ -85,7 +85,10 @@ internal fun AdminPlacesPage(onBack: () -> Unit) {
                                 PhotoBox(null, Modifier.size(56.dp), fallback = Vermilion, shape = RoundedCornerShape(12.dp), imageUrl = p.imageUrl)
                                 Spacer(Modifier.width(12.dp))
                                 Column(Modifier.weight(1f)) {
-                                    Text(p.name, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(p.name, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                                        if (!p.isActive) { Spacer(Modifier.width(6.dp)); SmallChip("Nonaktif", CardStroke, InkSoft) }
+                                    }
                                     Text(p.address, fontSize = 11.sp, color = InkSoft, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text(listOf(p.openingHours.ifBlank { "Jam belum diisi" },
                                         if (p.minOrder > 0) "Min. Rp${"%,d".format(p.minOrder).replace(',', '.')}" else null)
@@ -117,6 +120,8 @@ private fun AdminEditPlacePage(place: EditablePlace, onBack: () -> Unit, onSaved
     var closing by remember { mutableStateOf(hours?.let { "%02d:%s".format(it[3].toInt(), it[4]) } ?: "") }
     var minOrder by remember { mutableStateOf(if (place.minOrder > 0) place.minOrder.toString() else "") }
     var priceLevel by remember { mutableStateOf(place.priceLevel) }
+    var priceMin by remember { mutableStateOf(place.priceMin?.toString().orEmpty()) }
+    var priceMax by remember { mutableStateOf(place.priceMax?.toString().orEmpty()) }
     var facilityOptions by remember { mutableStateOf((BASE_FACILITIES + place.facilities).distinct()) }
     var facilities by remember { mutableStateOf(place.facilities.toSet()) }
     var tags by remember { mutableStateOf(place.cardTags.toSet()) }
@@ -212,6 +217,7 @@ private fun AdminEditPlacePage(place: EditablePlace, onBack: () -> Unit, onSaved
                     }
                 }
 
+                BudgetFields(priceMin, { priceMin = it }, priceMax, { priceMax = it })
                 SoftField("Minimum Order", minOrder, { minOrder = it.filter(Char::isDigit).take(9) }, placeholder = "0",
                     leading = { Text("Rp", color = InkSoft) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -237,6 +243,7 @@ private fun AdminEditPlacePage(place: EditablePlace, onBack: () -> Unit, onSaved
                 }
                 SoftField("Deskripsi", description, { description = it }, singleLine = false, minLines = 4)
 
+                PlaceStatusSection(place, busy, onBusy = { busy = it }, onError = { error = it }, onDone = onSaved)
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
                 PrimaryPill(if (busy) "Menyimpan…" else "Simpan Perubahan", enabled = !busy, onClick = {
                     val timeRegex = Regex("\\d{2}:\\d{2}")
@@ -262,6 +269,7 @@ private fun AdminEditPlacePage(place: EditablePlace, onBack: () -> Unit, onSaved
                                     openingHours = if (bothTimes) "$opening-$closing" else place.openingHours,
                                     imageUrl = image, facilities = facilities.toList(), cardTags = tags.toList(),
                                     minOrder = minOrder.toIntOrNull() ?: 0, priceLevel = priceLevel,
+                                    priceMin = priceMin.toIntOrNull(), priceMax = priceMax.toIntOrNull(),
                                     latitude = latitude, longitude = longitude
                                 ))
                             }
@@ -290,5 +298,80 @@ private fun AdminEditPlacePage(place: EditablePlace, onBack: () -> Unit, onSaved
                 }) { Text("Tambah") }
             },
             dismissButton = { TextButton(onClick = { addFacility = false }) { Text("Batal") } })
+    }
+}
+
+/** Admin: nonaktifkan sementara (tutup/renovasi) atau hapus permanen (tutup selamanya). */
+@Composable
+private fun PlaceStatusSection(place: EditablePlace, busy: Boolean, onBusy: (Boolean) -> Unit, onError: (String?) -> Unit, onDone: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var confirm by remember { mutableStateOf<String?>(null) }
+    fun run(action: suspend () -> Unit, msg: String) {
+        scope.launch {
+            onBusy(true); onError(null)
+            try { withContext(Dispatchers.IO) { action() }; Toast.makeText(context, msg, Toast.LENGTH_SHORT).show(); onDone() }
+            catch (e: Exception) { onError(e.message ?: "Gagal mengubah status.") }
+            onBusy(false)
+        }
+    }
+    Surface(shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.surface,
+        border = androidx.compose.foundation.BorderStroke(1.dp, CardStroke)) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Status tempat", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                if (place.isActive) SmallChip("Aktif", androidx.compose.ui.graphics.Color(0xFFDCFCE7), androidx.compose.ui.graphics.Color(0xFF16A34A))
+                else SmallChip("Nonaktif", CardStroke, InkSoft)
+            }
+            Text(if (place.isActive) "Tampil di Explore & Map." else "Sedang disembunyikan dari Explore & Map.", fontSize = 12.sp, color = InkSoft)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(enabled = !busy, onClick = { confirm = if (place.isActive) "off" else "on" }) {
+                    Icon(if (place.isActive) Icons.Filled.PauseCircle else Icons.Filled.PlayCircle, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (place.isActive) "Nonaktifkan" else "Aktifkan lagi")
+                }
+                TextButton(enabled = !busy, onClick = { confirm = "delete" }) {
+                    Icon(Icons.Filled.DeleteForever, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.error)
+                    Spacer(Modifier.width(4.dp))
+                    Text("Hapus permanen", color = MaterialTheme.colorScheme.error)
+                }
+            }
+        }
+    }
+    confirm?.let { action ->
+        AlertDialog(onDismissRequest = { confirm = null },
+            title = { Text(when (action) { "off" -> "Nonaktifkan ${place.name}?"; "on" -> "Aktifkan ${place.name}?"; else -> "Hapus ${place.name} permanen?" }) },
+            text = { Text(when (action) {
+                "off" -> "Untuk tutup sementara atau renovasi. Tempat disembunyikan dari Explore & Map, datanya tetap ada dan bisa diaktifkan lagi."
+                "on" -> "Tempat akan tampil lagi di Explore & Map."
+                else -> "Untuk tempat yang sudah tutup selamanya. Tempat beserta semua check-in, ulasan, dan favoritnya dihapus dan tidak bisa dikembalikan."
+            }) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirm = null
+                    when (action) {
+                        "off" -> run({ Where2GoBackend.setPlaceActive(context, place.id, false) }, "${place.name} dinonaktifkan.")
+                        "on" -> run({ Where2GoBackend.setPlaceActive(context, place.id, true) }, "${place.name} aktif lagi.")
+                        else -> run({ Where2GoBackend.deletePlace(context, place.id) }, "${place.name} dihapus.")
+                    }
+                }) { Text(when (action) { "off" -> "Nonaktifkan"; "on" -> "Aktifkan"; else -> "Hapus permanen" },
+                    color = if (action == "delete") MaterialTheme.colorScheme.error else Vermilion) }
+            },
+            dismissButton = { TextButton(onClick = { confirm = null }) { Text("Batal") } })
+    }
+}
+/** Range budget per orang (Rupiah), dipakai di Edit Tempat admin dan Daftarkan Tempat. */
+@Composable
+internal fun BudgetFields(min: String, onMin: (String) -> Unit, max: String, onMax: (String) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Budget per orang", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+        Text("Kisaran harga makan/minum satu orang, dipakai untuk filter budget di Explore.", fontSize = 11.sp, color = InkSoft)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            SoftField("", min, { onMin(it.filter(Char::isDigit).take(7)) }, placeholder = "25000", modifier = Modifier.weight(1f),
+                leading = { Text("Rp", color = InkSoft) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+            Text("–")
+            SoftField("", max, { onMax(it.filter(Char::isDigit).take(7)) }, placeholder = "50000", modifier = Modifier.weight(1f),
+                leading = { Text("Rp", color = InkSoft) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
+        }
     }
 }

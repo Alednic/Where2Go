@@ -27,8 +27,9 @@ object SupabaseCheckInRepository {
         priceLevel: String,
         comment: String,
         placeRating: Int?,
-        clientRequestId: String
-    ) {
+        clientRequestId: String,
+        photoUrl: String? = null
+    ): Int {
         val appContext = context.applicationContext
         val session = getOrCreateSession(appContext)
         val body = JSONObject()
@@ -43,17 +44,23 @@ object SupabaseCheckInRepository {
             .put("comment", comment.trim().takeIf { it.isNotEmpty() } ?: JSONObject.NULL)
             .put("client_request_id", clientRequestId)
 
+        // Kolom photo_url hanya dikirim kalau ada foto, supaya tetap jalan sebelum migration dijalankan.
+        if (photoUrl != null) body.put("photo_url", photoUrl)
+
         val response = request(
             path = "/rest/v1/check_ins",
             method = "POST",
             body = body,
             accessToken = session.accessToken,
-            prefer = "return=minimal"
+            // Minta baris yang tersimpan supaya tahu poin yang dihitung server (10/15/20/25).
+            prefer = "return=representation"
         )
-        if (response.statusCode in 200..299) return
+        if (response.statusCode in 200..299) {
+            return runCatching { JSONArray(response.body).optJSONObject(0)?.optInt("points_earned", 10) }.getOrNull() ?: 10
+        }
 
         // Jika server sempat menyimpan tetapi responsnya hilang, request ID mencegah baris ganda.
-        if (response.statusCode == 409 && requestAlreadySaved(session, clientRequestId)) return
+        if (response.statusCode == 409 && requestAlreadySaved(session, clientRequestId)) return 10
         throw IOException(response.errorMessage("Check-in gagal disimpan."))
     }
 

@@ -6,6 +6,10 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -97,8 +101,19 @@ fun MapScreen(
     val locationOverlay = remember(mapView) {
         MyLocationNewOverlay(GpsMyLocationProvider(context), mapView).apply {
             setDrawAccuracyEnabled(true)
+            // Penanda lokasi pakai lencana maskot Where2Go.
+            val badge = mascotLocationBitmap(context)
+            setPersonIcon(badge)
+            setDirectionArrow(badge, badge)
+            setPersonAnchor(0.5f, 0.45f)
+            setDirectionAnchor(0.5f, 0.45f)
         }
     }
+    /** Posisi pengguna terakhir yang diketahui; dipakai untuk memusatkan peta & mengurutkan hasil cari. */
+    var myPos by remember { mutableStateOf<GeoPoint?>(null) }
+    val centered = remember { booleanArrayOf(false) }
+    /** Hasil pencarian dari tempat Where2Go sendiri (nama, alamat, atau tag). */
+    var localResults by remember { mutableStateOf<List<Place>>(emptyList()) }
 
     var query by rememberSaveable { mutableStateOf("") }
     var results by remember { mutableStateOf<List<OSMPlace>>(emptyList()) }
@@ -248,13 +263,34 @@ fun MapScreen(
             mapView.controller.animateTo(GeoPoint(first.latitude, first.longitude))
             mapView.controller.setZoom(16.0)
         }
-        if (results.isEmpty() && selected == null && !showRoute) {
-            places.firstOrNull { it.latitude != null && it.longitude != null }?.let { firstPlace ->
+        // Pertama kali dibuka: pusatkan di lokasi pengguna (kalau ada), bukan di tempat pertama database.
+        if (!centered[0] && results.isEmpty() && selected == null && !showRoute) {
+            val me = myPos
+            if (me != null) {
+                mapView.controller.setCenter(me); mapView.controller.setZoom(15.0); centered[0] = true
+            } else places.firstOrNull { it.latitude != null && it.longitude != null }?.let { firstPlace ->
                 mapView.controller.setCenter(GeoPoint(firstPlace.latitude!!, firstPlace.longitude!!))
                 mapView.controller.setZoom(14.0)
             }
         }
         mapView.invalidate()
+    }
+
+    // Ambil lokasi saat Map dibuka supaya peta langsung menampilkan sekitar pengguna.
+    LaunchedEffect(Unit) {
+        if (hasLocationPermission()) {
+            locationOverlay.enableMyLocation()
+            DeviceLocationProvider.requestCurrentLocation(context) { loc ->
+                if (loc != null) {
+                    val point = GeoPoint(loc.latitude, loc.longitude)
+                    myPos = point
+                    onLocationFound(loc.latitude, loc.longitude)
+                    if (!centered[0] && selected == null && !showRoute && results.isEmpty()) {
+                        mapView.controller.animateTo(point); mapView.controller.setZoom(15.0); centered[0] = true
+                    }
+                }
+            }
+        }
     }
 
     fun submitSearch() {
@@ -264,14 +300,33 @@ fun MapScreen(
         keyboardController?.hide()
         isSearching = true
         searchMessage = null
+        // 1) Cari dulu di tempat Where2Go: nama, alamat, tag, fasilitas, atau vibe. Urutkan dari yang terdekat.
+        val q = searchText.lowercase()
+        val here = myPos ?: locationOverlay.myLocation
+        localResults = places.filter { p ->
+            p.latitude != null && p.longitude != null && (
+                p.name.lowercase().contains(q) || p.address.lowercase().contains(q) ||
+                    (p.cardTags + p.facilities + p.tags + p.vibe.label).any { it.lowercase().contains(q) })
+        }.sortedBy { p ->
+            here?.let { RoutingRepository.distance(RoutingRepository.LatLon(it.latitude, it.longitude),
+                RoutingRepository.LatLon(p.latitude!!, p.longitude!!)) } ?: 0.0
+        }
+        localResults.firstOrNull()?.let { mapView.controller.animateTo(GeoPoint(it.latitude!!, it.longitude!!)); mapView.controller.setZoom(15.0) }
+        // Kalau kata kuncinya persis sebuah tag (mis. "Tenang"), tidak perlu cari ke OpenStreetMap.
+        val isTag = places.any { p -> (p.cardTags + p.facilities + p.vibe.label).any { it.equals(searchText, true) } }
+        if (isTag && localResults.isNotEmpty()) {
+            results = emptyList(); searchMessage = null; isSearching = false
+            return
+        }
+        // 2) Lalu cari alamat umum di OpenStreetMap, diprioritaskan yang dekat posisi pengguna.
         scope.launch {
             try {
                 results = withContext(Dispatchers.IO) {
-                    searchOpenStreetMap(searchText)
+                    searchOpenStreetMap(searchText, here?.latitude, here?.longitude)
                 }
-                searchMessage = if (results.isEmpty()) "Tempat tidak ditemukan." else null
+                searchMessage = if (results.isEmpty() && localResults.isEmpty()) "Tempat tidak ditemukan." else null
             } catch (_: Exception) {
-                searchMessage = "Pencarian gagal. Periksa koneksi internet lalu coba lagi."
+                searchMessage = if (localResults.isEmpty()) "Pencarian gagal. Periksa koneksi internet lalu coba lagi." else null
                 results = emptyList()
             } finally {
                 isSearching = false
@@ -537,7 +592,7 @@ fun MapScreen(
                     }
                 }
 
-                if (searchMessage != null || results.isNotEmpty()) {
+                if (searchMessage != null || results.isNotEmpty() || localResults.isNotEmpty()) {
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = MaterialTheme.colorScheme.surface,
@@ -546,9 +601,51 @@ fun MapScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(max = 280.dp)
+                                .heightIn(max = 320.dp)
+                                .verticalScroll(rememberScrollState())
                                 .padding(12.dp)
                         ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    if (localResults.isNotEmpty()) "Di Where2Go (${localResults.size})" else "Hasil pencarian",
+                                    style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(onClick = { results = emptyList(); localResults = emptyList(); searchMessage = null }) {
+                                    Icon(Icons.Filled.Close, contentDescription = "Tutup hasil")
+                                }
+                            }
+                            localResults.take(8).forEach { p ->
+                                val here = myPos ?: locationOverlay.myLocation
+                                val km = here?.let {
+                                    RoutingRepository.distance(RoutingRepository.LatLon(it.latitude, it.longitude),
+                                        RoutingRepository.LatLon(p.latitude!!, p.longitude!!))
+                                }
+                                Row(
+                                    Modifier.fillMaxWidth().clickable {
+                                        mapView.controller.animateTo(GeoPoint(p.latitude!!, p.longitude!!))
+                                        mapView.controller.setZoom(17.0)
+                                        clearRoute()
+                                        selected = Destination(p.name, p.address, p.latitude!!, p.longitude!!, p.id)
+                                        localResults = emptyList(); results = emptyList()
+                                    }.padding(vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Filled.Storefront, null, tint = MaterialTheme.colorScheme.primary)
+                                    Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                                        Text(p.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                        Text((p.cardTags.take(3) + p.vibe.label.takeIf { p.vibe != org.umn.where2go.data.Vibe.UNKNOWN })
+                                            .filterNotNull().joinToString(" · "),
+                                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                                    }
+                                    km?.let { Text(RoutingRepository.formatDistance(it), style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.primary) }
+                                }
+                            }
+                            if (localResults.isNotEmpty() && results.isNotEmpty()) {
+                                Text("Alamat lain di sekitar", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(top = 8.dp))
+                            }
                             searchMessage?.let { message ->
                                 Text(
                                     text = message,
@@ -593,12 +690,6 @@ fun MapScreen(
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 2
                                         )
-                                    }
-                                    IconButton(onClick = {
-                                        results = emptyList()
-                                        searchMessage = null
-                                    }) {
-                                        Icon(Icons.Filled.Close, contentDescription = "Tutup hasil")
                                     }
                                 }
                             }
@@ -648,13 +739,16 @@ private fun createOpenStreetMapView(context: Context): MapView {
 
 private var lastPhotonRequestAt = 0L
 
-private suspend fun searchOpenStreetMap(query: String): List<OSMPlace> {
+private suspend fun searchOpenStreetMap(query: String, nearLat: Double? = null, nearLon: Double? = null): List<OSMPlace> {
     val waitMs = 1000L - (System.currentTimeMillis() - lastPhotonRequestAt)
     if (waitMs > 0) delay(waitMs)
     lastPhotonRequestAt = System.currentTimeMillis()
 
     val encodedQuery = URLEncoder.encode(query, Charsets.UTF_8.name())
-    val url = URL("https://photon.komoot.io/api/?q=$encodedQuery&limit=8")
+    // Bias lokasi: hasil yang dekat pengguna (atau Jabodetabek kalau lokasi belum ada) diprioritaskan.
+    val lat = nearLat ?: -6.2
+    val lon = nearLon ?: 106.8
+    val url = URL("https://photon.komoot.io/api/?q=$encodedQuery&limit=8&lat=$lat&lon=$lon&location_bias_scale=0.5")
     val connection = (url.openConnection() as HttpURLConnection).apply {
         connectTimeout = 10_000
         readTimeout = 10_000

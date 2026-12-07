@@ -38,7 +38,12 @@ data class Place(
     @DrawableRes val imageRes: Int? = null,
     val latitude: Double? = null,
     val longitude: Double? = null,
-    val imageUrl: String? = null
+    val imageUrl: String? = null,
+    /** Kisaran budget per orang dalam Rupiah (null = belum diisi). */
+    val priceMin: Int? = null,
+    val priceMax: Int? = null,
+    /** LOW / MEDIUM / HIGH, dipakai sebagai perkiraan kalau range belum diisi. */
+    val priceLevel: String = "MEDIUM"
 )
 
 fun Place.distanceLabel(): String =
@@ -51,7 +56,10 @@ data class Review(
     val author: String,
     val vibe: Vibe,
     val comment: String,
-    val timeAgo: String
+    val timeAgo: String,
+    val photoUrl: String? = null,
+    val points: Int = 10,
+    val rating: Int? = null
 )
 
 data class Contributor(
@@ -69,3 +77,23 @@ data class TopPlace(
     val checkIns: Int,
     @DrawableRes val imageRes: Int? = null
 )
+
+/** Rentang budget per orang (Rupiah): dari data tempat, atau perkiraan dari tingkat harga. */
+fun Place.budgetRange(): Pair<Int, Int> = when {
+    priceMin != null || priceMax != null -> (priceMin ?: 0) to (priceMax ?: priceMin ?: 0)
+    minOrderK > 0 -> minOrderK * 1000 to minOrderK * 1000 * 2
+    priceLevel == "LOW" -> 10_000 to 35_000
+    priceLevel == "HIGH" -> 100_000 to 250_000
+    else -> 35_000 to 100_000
+}
+
+/** true kalau range-nya dari data tempat, false kalau hanya perkiraan dari tingkat harga. */
+fun Place.hasExactBudget(): Boolean = priceMin != null || priceMax != null || minOrderK > 0
+
+/** "Rp25–50rb / orang", diberi "±" kalau masih perkiraan. */
+fun Place.budgetLabel(): String {
+    val (lo, hi) = budgetRange()
+    fun k(v: Int) = if (v >= 1000) "${v / 1000}rb" else "$v"
+    val text = if (lo == hi) "Rp${k(lo)}" else "Rp${k(lo)}–${k(hi)}"
+    return (if (hasExactBudget()) "" else "±") + "$text / orang"
+}

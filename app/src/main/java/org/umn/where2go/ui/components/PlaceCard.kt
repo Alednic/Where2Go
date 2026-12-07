@@ -20,6 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.unit.dp
 import org.umn.where2go.data.Place
 import org.umn.where2go.data.distanceLabel
+import org.umn.where2go.data.budgetLabel
 import org.umn.where2go.ui.theme.*
 
 @Composable
@@ -79,8 +80,8 @@ fun PlaceCard(
                         Icon(Icons.Filled.LocationOn, null, Modifier.size(14.dp), tint = Color.White)
                         Spacer(Modifier.width(4.dp))
                         Text(
-                            place.distanceLabel(), color = Color.White,
-                            style = MaterialTheme.typography.labelLarge
+                            "${place.distanceLabel()}  ·  ${place.budgetLabel()}", color = Color.White,
+                            style = MaterialTheme.typography.labelLarge, maxLines = 1
                         )
                     }
                 }

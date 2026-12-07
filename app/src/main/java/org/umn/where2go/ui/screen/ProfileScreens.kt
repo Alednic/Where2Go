@@ -57,7 +57,7 @@ import org.umn.where2go.ui.theme.LocalDarkTheme
 import org.umn.where2go.ui.theme.Violet
 import java.util.Calendar
 
-internal enum class ProfilePage { HOME, SETTINGS, EDIT, FAVORITES, HELP, ADMIN, ADMIN_PLACES, DASHBOARD, REGISTER, STATS, TAGS }
+internal enum class ProfilePage { HOME, SETTINGS, EDIT, FAVORITES, HELP, ADMIN, ADMIN_PLACES, DASHBOARD, REGISTER, STATS, TAGS, PAYWALL, FEEDBACK, ADMIN_FEEDBACK }
 
 private const val LOCAL_PREFS = "where2go_profile_prefs"
 private const val KEY_HISTORY_CLEARED = "history_cleared_at"
@@ -75,6 +75,7 @@ fun ProfileScreen(bottomBar: @Composable () -> Unit, onSignedOut: () -> Unit) {
     fun open(p: ProfilePage) { stack.add(p) }
     fun back() { if (stack.size > 1) stack.removeAt(stack.lastIndex) }
     BackHandler(enabled = stack.size > 1) { back() }
+    var paywallTarget by remember { mutableStateOf(ProfilePage.STATS) }
 
     var profile by remember { mutableStateOf<Where2GoBackend.Profile?>(null) }
     var preferences by remember { mutableStateOf(setOf<String>()) }
@@ -111,6 +112,8 @@ fun ProfileScreen(bottomBar: @Composable () -> Unit, onSignedOut: () -> Unit) {
             onFavorites = { open(ProfilePage.FAVORITES) }, onHelp = { open(ProfilePage.HELP) },
             onAdmin = { open(ProfilePage.ADMIN) },
             onAdminPlaces = { open(ProfilePage.ADMIN_PLACES) },
+            onFeedback = { open(ProfilePage.FEEDBACK) },
+            onAdminFeedback = { open(ProfilePage.ADMIN_FEEDBACK) },
             onClearHistory = {
                 val now = System.currentTimeMillis()
                 context.getSharedPreferences(LOCAL_PREFS, Context.MODE_PRIVATE).edit().putLong(KEY_HISTORY_CLEARED, now).apply()
@@ -125,7 +128,9 @@ fun ProfileScreen(bottomBar: @Composable () -> Unit, onSignedOut: () -> Unit) {
         )
         ProfilePage.FAVORITES -> FavoritesPage(onBack = ::back)
         ProfilePage.ADMIN_PLACES -> AdminPlacesPage(onBack = ::back)
-        ProfilePage.HELP -> HelpPage(onBack = ::back)
+        ProfilePage.FEEDBACK -> FeedbackPage(onBack = ::back)
+        ProfilePage.ADMIN_FEEDBACK -> AdminFeedbackPage(onBack = ::back)
+        ProfilePage.HELP -> HelpPage(onBack = ::back, onFeedback = { open(ProfilePage.FEEDBACK) })
         ProfilePage.ADMIN -> Scaffold(containerColor = MaterialTheme.colorScheme.background) { padding ->
             Column(Modifier.padding(padding).fillMaxSize()) {
                 BackHeader("Peninjauan Admin", ::back)
@@ -135,8 +140,13 @@ fun ProfileScreen(bottomBar: @Composable () -> Unit, onSignedOut: () -> Unit) {
         ProfilePage.DASHBOARD -> BusinessDashboardPage(
             profile = profile, onBack = ::back,
             onAddShop = { open(ProfilePage.REGISTER) },
-            onStats = { open(ProfilePage.STATS) }, onTags = { open(ProfilePage.TAGS) }
+            onStats = { open(ProfilePage.STATS) }, onTags = { open(ProfilePage.TAGS) },
+            onPaywall = { target -> paywallTarget = ProfilePage.valueOf(target); open(ProfilePage.PAYWALL) }
         )
+        ProfilePage.PAYWALL -> PartnerProPage(onBack = ::back, onSubscribed = {
+            // Ganti halaman langganan dengan fitur yang tadi dipilih.
+            back(); open(paywallTarget)
+        })
         ProfilePage.REGISTER -> RegisterPlacePage(
             avatarUrl = profile?.avatarUrl.orEmpty(), onBack = ::back,
             onBackToDashboard = { back() }
@@ -376,6 +386,8 @@ private fun SettingsPage(
     onHelp: () -> Unit,
     onAdmin: () -> Unit,
     onAdminPlaces: () -> Unit,
+    onFeedback: () -> Unit,
+    onAdminFeedback: () -> Unit,
     onClearHistory: () -> Unit,
     onSignOut: () -> Unit
 ) {
@@ -425,7 +437,9 @@ private fun SettingsPage(
                 if (profile?.role == "admin") {
                     SettingItem(Icons.Filled.AdminPanelSettings, "Peninjauan Admin", onAdmin)
                     SettingItem(Icons.Filled.EditLocationAlt, "Kelola Tempat (Admin)", onAdminPlaces)
+                    SettingItem(Icons.Filled.Inbox, "Kotak Masukan (Admin)", onAdminFeedback)
                 }
+                SettingItem(Icons.Filled.RateReview, "Kirim Masukan ke Developer", onFeedback)
                 SettingItem(Icons.Filled.Logout, "Log Out", onSignOut)
             }
             TextButton(onClick = onHelp, modifier = Modifier.align(Alignment.CenterHorizontally).padding(bottom = 12.dp)) {
@@ -618,7 +632,7 @@ private val FAQ = listOf(
         "Bagaimana cara check-in?" to
             "Tekan tombol Check In di tengah menu bawah, pilih tempatnya, lalu isi vibe, kenyamanan, aktivitas, dan kisaran harga.",
         "Berapa poin yang saya dapat dari check-in?" to
-            "Setiap check-in memberi 10 poin. Setiap 100 poin kamu naik satu level (Explorer → Tracker → Local Guide).",
+            "Pilih vibe & tag: 10 poin. Tambah komentar (min. 15 huruf): +5. Tambah foto: +10. Jadi satu check-in bisa sampai 25 poin. Setiap 100 poin kamu naik satu level (Explorer → Tracker → Local Guide).",
         "Bagaimana cara mendapatkan badge?" to
             "Badge terbuka otomatis dari aktivitas check-in, misalnya check-in pertama (Explorer) atau check-in di atas jam 8 malam (Night Owl). Ketuk badge di Profil untuk melihat syaratnya.",
         "Apa itu Ranking?" to
@@ -642,12 +656,12 @@ private val FAQ = listOf(
         "Apa fungsi Clear Cache?" to
             "Menghapus file sementara seperti gambar dan peta yang tersimpan, untuk mengosongkan ruang penyimpanan. Data akunmu tidak terhapus.",
         "Siapa yang bisa melihat check-in saya?" to
-            "Komentar dan nama pengguna pada check-in bisa dilihat pengguna lain dan pemilik tempat tersebut. Email dan nomor HP kamu tidak ditampilkan."
+            "Komentar, foto ulasan, dan nama pengguna pada check-in bisa dilihat pengguna lain dan pemilik tempat tersebut. Email dan nomor HP kamu tidak ditampilkan."
     ))
 )
 
 @Composable
-private fun HelpPage(onBack: () -> Unit) {
+private fun HelpPage(onBack: () -> Unit, onFeedback: () -> Unit) {
     val context = LocalContext.current
     var query by remember { mutableStateOf("") }
     var category by remember { mutableIntStateOf(-1) }
@@ -728,14 +742,7 @@ private fun HelpPage(onBack: () -> Unit) {
                                 Text("Masih butuh bantuan?", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                                 Text("Tim support kami siap membantu kamu.", color = Color.White.copy(alpha = 0.9f), fontSize = 11.sp)
                             }
-                            Surface(onClick = {
-                                try {
-                                    context.startActivity(Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:"))
-                                        .putExtra(Intent.EXTRA_SUBJECT, "Bantuan Where2Go"))
-                                } catch (_: ActivityNotFoundException) {
-                                    Toast.makeText(context, "Tidak ada aplikasi email di perangkat ini.", Toast.LENGTH_SHORT).show()
-                                }
-                            }, shape = RoundedCornerShape(50), color = Color.White) {
+                            Surface(onClick = onFeedback, shape = RoundedCornerShape(50), color = Color.White) {
                                 Text("Hubungi Kami", color = Vermilion, fontWeight = FontWeight.Bold, fontSize = 12.sp,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
                             }

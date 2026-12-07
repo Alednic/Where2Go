@@ -21,7 +21,8 @@ object SupabasePlacesRepository {
 
         val url = URL(
             "$projectUrl/rest/v1/places" +
-                "?select=id,name,address,latitude,longitude,description,opening_hours,image_url,facilities,card_tags,vibe,rating,min_order,check_in_count" +
+                // select=* supaya kolom baru (is_active, category) ikut terbaca tanpa error kalau belum ada.
+                "?select=*" +
                 "&order=id.asc"
         )
         val connection = (url.openConnection() as HttpURLConnection).apply {
@@ -46,6 +47,8 @@ object SupabasePlacesRepository {
             return buildList {
                 for (index in 0 until rows.length()) {
                     val row = rows.optJSONObject(index) ?: continue
+                    // Tempat yang dinonaktifkan admin/pemilik tidak tampil di Explore & Map.
+                    if (!row.optBoolean("is_active", true)) continue
                     val cardTags = row.stringList("card_tags")
                     val facilities = row.stringList("facilities")
                     val latitude = row.optDouble("latitude", Double.NaN)
@@ -78,7 +81,10 @@ object SupabasePlacesRepository {
                             latitude = latitude,
                             longitude = longitude,
                             imageUrl = row.optString("image_url")
-                                .takeUnless { it.isBlank() || it == "null" }
+                                .takeUnless { it.isBlank() || it == "null" },
+                            priceMin = row.optInt("price_min", -1).takeIf { it >= 0 && !row.isNull("price_min") },
+                            priceMax = row.optInt("price_max", -1).takeIf { it >= 0 && !row.isNull("price_max") },
+                            priceLevel = row.optString("price_level").takeUnless { it.isBlank() || it == "null" } ?: "MEDIUM"
                         )
                     )
                 }

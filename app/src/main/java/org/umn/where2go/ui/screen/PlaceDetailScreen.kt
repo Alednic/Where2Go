@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.AccessTime
+import androidx.compose.material.icons.filled.Flag
 import androidx.compose.material3.*
 import coil3.compose.AsyncImage
 import androidx.compose.runtime.*
@@ -194,17 +195,20 @@ private fun DetailContent(
                 Spacer(Modifier.width(8.dp))
                 Text("Lihat lokasi di Maps")
             }
+            var reporting by remember { mutableStateOf(false) }
+            TextButton(onClick = { reporting = true }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                Icon(Icons.Filled.Flag, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Info tempat ini salah? Laporkan", style = MaterialTheme.typography.labelLarge)
+            }
+            if (reporting) ReportPlaceDialog(place.id, place.name, onClose = { reporting = false })
 
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 StatCard(if (place.rating <= 0) "Belum ada" else "${place.rating}", "Vibe Score", Modifier.weight(1f))
                 StatCard(if (place.checkIns < 0) "Belum ada" else "${place.checkIns}", "Check-ins", Modifier.weight(1f))
                 StatCard(
-                    when {
-                        place.minOrderK < 0 -> "Belum ada"
-                        place.minOrderK == 0 -> "Gratis"
-                        else -> "Rp. ${place.minOrderK}K"
-                    },
-                    "Min. Order",
+                    place.budgetLabel().removeSuffix(" / orang"),
+                    if (place.hasExactBudget()) "Budget / orang" else "Perkiraan budget",
                     Modifier.weight(1f)
                 )
             }
@@ -244,9 +248,20 @@ private fun DetailContent(
                             Text(r.author, style = MaterialTheme.typography.titleSmall)
                             VibeBadge(r.vibe)
                             Spacer(Modifier.weight(1f))
-                            Text(r.timeAgo, style = MaterialTheme.typography.labelSmall)
+                            Text(friendlyTime(r.timeAgo).ifBlank { r.timeAgo.take(10) }, style = MaterialTheme.typography.labelSmall)
                         }
-                        Text(r.comment, style = MaterialTheme.typography.bodyMedium)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            r.rating?.let { Text("★".repeat(it) + "☆".repeat(5 - it), color = ChipAmber, style = MaterialTheme.typography.labelLarge) }
+                            Text("+${r.points} poin", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold)
+                            if (r.photoUrl != null) Text("· ulasan berfoto", style = MaterialTheme.typography.labelSmall, color = GrayText)
+                        }
+                        if (r.comment.isNotBlank()) Text(r.comment, style = MaterialTheme.typography.bodyMedium)
+                        r.photoUrl?.let { url ->
+                            AsyncImage(model = url, contentDescription = "Foto ulasan dari ${r.author}",
+                                modifier = Modifier.fillMaxWidth().height(200.dp).clip(RoundedCornerShape(12.dp)),
+                                contentScale = ContentScale.Crop)
+                        }
                     }
                 }
             }

@@ -1,6 +1,7 @@
 package org.umn.where2go.ui.screen
 
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -63,17 +64,36 @@ internal fun BusinessDashboardPage(
     onBack: () -> Unit,
     onAddShop: () -> Unit,
     onStats: () -> Unit,
-    onTags: () -> Unit
+    onTags: () -> Unit,
+    onPaywall: (afterPage: String) -> Unit
 ) {
     val context = LocalContext.current
-    var items by remember { mutableStateOf<List<Where2GoBackend.PlaceSubmission>?>(null) }
+    val scope = rememberCoroutineScope()
+    var items by remember { mutableStateOf<List<Where2GoBackend.OwnedPlace>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(Unit) {
-        runCatching { withContext(Dispatchers.IO) { Where2GoBackend.myBusinesses(context) } }
-            .onSuccess { items = it }.onFailure { error = it.message; items = emptyList() }
+    var proUntil by remember { mutableStateOf<String?>(null) }
+    var reload by remember { mutableIntStateOf(0) }
+    var confirm by remember { mutableStateOf<Pair<Where2GoBackend.OwnedPlace, String>?>(null) }
+    var busy by remember { mutableStateOf(false) }
+
+    LaunchedEffect(reload) {
+        runCatching { withContext(Dispatchers.IO) { Where2GoBackend.myOwnedPlaces(context) } }
+            .onSuccess { items = it; error = null }.onFailure { error = it.message; items = items ?: emptyList() }
+        proUntil = withContext(Dispatchers.IO) { runCatching { Where2GoBackend.partnerSubscriptionExpiry(context) }.getOrNull() }
     }
+    val isAdmin = profile?.role == "admin"
+    val hasPro = proUntil != null || isAdmin
     val name = profile?.name?.ifBlank { null } ?: "Partner"
     val level = levelOf(profile?.points ?: 0)
+
+    fun run(action: suspend () -> Unit, done: String) {
+        scope.launch {
+            busy = true
+            try { withContext(Dispatchers.IO) { action() }; Toast.makeText(context, done, Toast.LENGTH_SHORT).show(); reload++ }
+            catch (e: Exception) { error = e.message }
+            busy = false
+        }
+    }
 
     Scaffold(containerColor = MaterialTheme.colorScheme.background) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
@@ -93,9 +113,16 @@ internal fun BusinessDashboardPage(
                         Text("Selamat datang di Dashboard Pemilik Tempat. Kelola & pantau tempat Anda di sini.",
                             color = Color.White, fontSize = 12.sp)
                         Spacer(Modifier.height(10.dp))
-                        Surface(shape = RoundedCornerShape(50), color = Color.White.copy(alpha = 0.3f)) {
-                            Text("Lv.$level Shop Owner", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Surface(shape = RoundedCornerShape(50), color = Color.White.copy(alpha = 0.3f)) {
+                                Text("Lv.$level Shop Owner", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp))
+                            }
+                            if (hasPro) Surface(shape = RoundedCornerShape(50), color = Color(0xFFFFD27A)) {
+                                Text(if (isAdmin && proUntil == null) "PRO · Admin" else "PRO s.d. ${proUntil?.let { dateLabel(it) }}",
+                                    color = Color(0xFF3D2A00), fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp))
+                            }
                         }
                     }
                 }
@@ -103,21 +130,18 @@ internal fun BusinessDashboardPage(
                 WhiteCard {
                     Text("TEMPAT ANDA", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                     Spacer(Modifier.height(8.dp))
+                    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Vermilion)
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
                     when {
                         items == null -> LinearProgressIndicator(Modifier.fillMaxWidth(), color = Vermilion)
-                        items!!.isEmpty() -> MascotMessage(R.drawable.maskot_menunjuk, error ?: "Belum ada tempat terdaftar",
+                        items!!.isEmpty() -> MascotMessage(R.drawable.maskot_menunjuk, "Belum ada tempat terdaftar",
                             "Tekan \"Tambahkan Toko Baru\" untuk mendaftarkan tempat usahamu.", size = 120)
                         else -> items!!.forEachIndexed { index, place ->
                             if (index > 0) HorizontalDivider(Modifier.padding(vertical = 10.dp), color = CardStroke)
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                StoreIcon(if (index % 2 == 0) Vermilion else Color(0xFF6E9BF5))
-                                Spacer(Modifier.width(12.dp))
-                                Column(Modifier.weight(1f)) {
-                                    Text(place.name, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(place.address, fontSize = 11.sp, color = InkSoft, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                                StatusChip(place.status)
-                            }
+                            OwnedPlaceRow(place, index,
+                                onToggle = { confirm = place to (if (place.status == "ACTIVE") "deactivate" else "activate") },
+                                onDelete = { confirm = place to "delete" },
+                                onCancel = { confirm = place to "cancel" })
                         }
                     }
                 }
@@ -127,14 +151,85 @@ internal fun BusinessDashboardPage(
                     Spacer(Modifier.height(8.dp))
                     MenuButton(Icons.Filled.AddBusiness, "Tambahkan Toko Baru", onAddShop)
                     Spacer(Modifier.height(8.dp))
-                    MenuButton(Icons.Filled.BarChart, "Lihat statistik kunjungan", onStats)
+                    MenuButton(Icons.Filled.BarChart, "Lihat statistik kunjungan", locked = !hasPro,
+                        onClick = { if (hasPro) onStats() else onPaywall("STATS") })
                     Spacer(Modifier.height(8.dp))
-                    MenuButton(Icons.Filled.LocalOffer, "Kelola tag komunitas", onTags)
+                    MenuButton(Icons.Filled.LocalOffer, "Kelola tag komunitas", locked = !hasPro,
+                        onClick = { if (hasPro) onTags() else onPaywall("TAGS") })
+                    if (!hasPro) {
+                        Spacer(Modifier.height(6.dp))
+                        Text("Statistik & tag komunitas termasuk paket Partner Pro.", fontSize = 11.sp, color = InkSoft)
+                    }
+                }
+            }
+        }
+    }
+
+    confirm?.let { (place, action) ->
+        val (title, body, button) = when (action) {
+            "deactivate" -> Triple("Nonaktifkan ${place.name}?",
+                "Tempat disembunyikan dari Explore & Map, cocok untuk tutup sementara atau renovasi. Data, check-in, dan ulasan tetap tersimpan dan bisa diaktifkan lagi kapan saja.",
+                "Nonaktifkan")
+            "activate" -> Triple("Aktifkan ${place.name}?", "Tempat akan tampil lagi di Explore & Map.", "Aktifkan")
+            "cancel" -> Triple("Batalkan pendaftaran?", "Pendaftaran ${place.name} akan dihapus dan tidak ditinjau admin.", "Batalkan pendaftaran")
+            else -> Triple("Hapus ${place.name} permanen?",
+                "Pilih ini kalau tempat sudah tutup selamanya. Tempat, semua check-in, ulasan, dan favoritnya akan dihapus dan tidak bisa dikembalikan.",
+                "Hapus permanen")
+        }
+        AlertDialog(onDismissRequest = { confirm = null },
+            title = { Text(title) }, text = { Text(body) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirm = null
+                    when (action) {
+                        "deactivate" -> run({ Where2GoBackend.setPlaceActive(context, place.placeId!!, false) }, "${place.name} dinonaktifkan.")
+                        "activate" -> run({ Where2GoBackend.setPlaceActive(context, place.placeId!!, true) }, "${place.name} aktif lagi.")
+                        "cancel" -> run({ Where2GoBackend.cancelSubmission(context, place.submissionId!!) }, "Pendaftaran dibatalkan.")
+                        else -> run({ Where2GoBackend.deletePlace(context, place.placeId!!) }, "${place.name} dihapus.")
+                    }
+                }) { Text(button, color = if (action == "delete" || action == "cancel") MaterialTheme.colorScheme.error else Vermilion) }
+            },
+            dismissButton = { TextButton(onClick = { confirm = null }) { Text("Batal") } })
+    }
+}
+
+@Composable
+private fun OwnedPlaceRow(place: Where2GoBackend.OwnedPlace, index: Int, onToggle: () -> Unit, onDelete: () -> Unit, onCancel: () -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        if (place.imageUrl != null) {
+            org.umn.where2go.ui.components.PhotoBox(null, Modifier.size(40.dp), fallback = Vermilion,
+                shape = RoundedCornerShape(10.dp), imageUrl = place.imageUrl)
+        } else StoreIcon(if (index % 2 == 0) Vermilion else Color(0xFF6E9BF5))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(place.name, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(place.address, fontSize = 11.sp, color = InkSoft, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        StatusChip(place.status)
+        Box {
+            IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "Pilihan untuk ${place.name}") }
+            DropdownMenu(menu, { menu = false }) {
+                if (place.placeId != null) {
+                    DropdownMenuItem(
+                        text = { Text(if (place.status == "ACTIVE") "Nonaktifkan (tutup sementara)" else "Aktifkan lagi") },
+                        leadingIcon = { Icon(if (place.status == "ACTIVE") Icons.Filled.PauseCircle else Icons.Filled.PlayCircle, null) },
+                        onClick = { menu = false; onToggle() })
+                    DropdownMenuItem(text = { Text("Hapus permanen (tutup)", color = MaterialTheme.colorScheme.error) },
+                        leadingIcon = { Icon(Icons.Filled.DeleteForever, null, tint = MaterialTheme.colorScheme.error) },
+                        onClick = { menu = false; onDelete() })
+                } else {
+                    DropdownMenuItem(text = { Text("Batalkan pendaftaran", color = MaterialTheme.colorScheme.error) },
+                        leadingIcon = { Icon(Icons.Filled.Close, null, tint = MaterialTheme.colorScheme.error) },
+                        onClick = { menu = false; onCancel() })
                 }
             }
         }
     }
 }
+
+private fun dateLabel(iso: String): String =
+    parseIso(iso)?.let { SimpleDateFormat("d MMM yyyy", Locale("id", "ID")).format(it) } ?: iso.take(10)
 
 @Composable
 private fun InitialBadge(name: String) {
@@ -152,27 +247,133 @@ private fun StoreIcon(color: Color) {
 
 @Composable
 private fun StatusChip(status: String) = when (status) {
-    "APPROVED" -> SmallChip("Aktif", themed(Color(0xFFDCFCE7), Color(0xFF173A2A)), Color(0xFF16A34A))
+    "APPROVED", "ACTIVE" -> SmallChip("Aktif", themed(Color(0xFFDCFCE7), Color(0xFF173A2A)), Color(0xFF16A34A))
+    "INACTIVE" -> SmallChip("Nonaktif", themed(Color(0xFFEDEDED), Color(0xFF33302E)), themed(Color(0xFF6B6B6B), Color(0xFFBDB0AA)))
     "REJECTED" -> SmallChip("Perlu perbaikan", themed(Color(0xFFFFE4E0), Color(0xFF3F1E1A)), Color(0xFFD92D20))
     else -> SmallChip("Pending", themed(Color(0xFFFEF3C7), Color(0xFF3D3512)), Color(0xFFD97706))
 }
 
 @Composable
-private fun MenuButton(icon: ImageVector, label: String, onClick: () -> Unit) {
+private fun MenuButton(icon: ImageVector, label: String, onClick: () -> Unit, locked: Boolean = false) {
     Surface(onClick = onClick, shape = RoundedCornerShape(12.dp), color = themed(Color(0xFFF6F5FF), Color(0xFF2A2740)),
         border = BorderStroke(1.dp, LavenderLine), modifier = Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(vertical = 10.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(vertical = 10.dp, horizontal = 12.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
             Icon(icon, null, Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
             Text(label, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+            if (locked) {
+                Spacer(Modifier.width(8.dp))
+                Surface(shape = RoundedCornerShape(50), color = Color(0xFFFFD27A)) {
+                    Row(Modifier.padding(horizontal = 6.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.Lock, null, Modifier.size(11.dp), tint = Color(0xFF3D2A00))
+                        Text(" PRO", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = Color(0xFF3D2A00))
+                    }
+                }
+            }
         }
     }
 }
 
+/* ============================== LANGGANAN PARTNER PRO ============================== */
+
+@Composable
+internal fun PartnerProPage(onBack: () -> Unit, onSubscribed: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var plan by remember { mutableStateOf("YEARLY") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    Scaffold(containerColor = MaterialTheme.colorScheme.background) { padding ->
+        Column(Modifier.padding(padding).fillMaxSize()) {
+            BackHeader("Partner Pro", onBack)
+            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Box(Modifier.fillMaxWidth()) {
+                    Box(Modifier.fillMaxWidth().padding(top = 60.dp).clip(RoundedCornerShape(20.dp)).background(PartnerGradient)) {
+                        Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 70.dp, bottom = 18.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("Kenali pengunjungmu lebih dalam", color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp,
+                                textAlign = TextAlign.Center)
+                            Text("Data check-in komunitas untuk mengembangkan tempat usahamu.", color = Color.White, fontSize = 12.sp,
+                                textAlign = TextAlign.Center)
+                        }
+                    }
+                    Image(painterResource(R.drawable.maskot_bintang), null, Modifier.size(130.dp).align(Alignment.TopCenter),
+                        contentScale = ContentScale.Fit)
+                }
+                WhiteCard {
+                    listOf(
+                        Icons.Filled.BarChart to "Statistik kunjungan 7 hari & 4 minggu terakhir",
+                        Icons.Filled.StarRate to "Vibe score, repeat visitor, dan peringkat tempat",
+                        Icons.Filled.LocalOffer to "Tag komunitas terpopuler & yang perlu ditingkatkan",
+                        Icons.Filled.ChatBubble to "Semua komentar pengunjung terbaru",
+                    ).forEach { (icon, text) ->
+                        Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(icon, null, tint = Violet, modifier = Modifier.size(20.dp)); Spacer(Modifier.width(10.dp))
+                            Text(text, fontSize = 13.sp)
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PlanCard("Bulanan", "Rp29.000", "/ bulan", null, plan == "MONTHLY", Modifier.weight(1f)) { plan = "MONTHLY" }
+                    PlanCard("Tahunan", "Rp290.000", "/ tahun", "Hemat 2 bulan", plan == "YEARLY", Modifier.weight(1f)) { plan = "YEARLY" }
+                }
+                Text("Harga di atas contoh untuk demo, bisa diganti sesuai rencana bisnis.", fontSize = 11.sp, color = InkSoft)
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
+                PrimaryPill(if (busy) "Memproses…" else "Langganan Sekarang", enabled = !busy, onClick = {
+                    scope.launch {
+                        busy = true; error = null
+                        try {
+                            val until = withContext(Dispatchers.IO) { Where2GoBackend.startPartnerSubscription(context, plan) }
+                            Toast.makeText(context, "Partner Pro aktif sampai ${dateLabel(until)}.", Toast.LENGTH_LONG).show()
+                            onSubscribed()
+                        } catch (e: Exception) { error = e.message ?: "Langganan gagal diaktifkan." }
+                        busy = false
+                    }
+                })
+                Surface(shape = RoundedCornerShape(12.dp), color = themed(Color(0xFFFFF4E5), Color(0xFF3A2F17))) {
+                    Text("Mode demo: pembayaran belum terhubung ke Google Play atau payment gateway, jadi langganan langsung aktif tanpa biaya.",
+                        fontSize = 11.sp, modifier = Modifier.padding(12.dp))
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlanCard(title: String, price: String, per: String, badge: String?, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    Surface(onClick = onClick, modifier = modifier, shape = RoundedCornerShape(16.dp),
+        color = if (selected) Vermilion.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surface,
+        border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) Vermilion else CardStroke)) {
+        Column(Modifier.padding(14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(title, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                RadioButton(selected = selected, onClick = onClick, modifier = Modifier.size(20.dp))
+            }
+            Text(price, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
+            Text(per, fontSize = 11.sp, color = InkSoft)
+            if (badge != null) {
+                Spacer(Modifier.height(6.dp))
+                SmallChip(badge, Color(0xFFFFD27A), Color(0xFF3D2A00))
+            }
+        }
+    }
+}
 /* ============================== DAFTARKAN TEMPAT ============================== */
 
-internal val CATEGORIES = listOf("Kafe", "Restoran", "Ruang kerja", "Tempat rekreasi", "Lainnya")
-internal val MAP_TAGS = listOf("Tenang", "Nugas", "Ramai", "Budget", "Date", "Nongkrong", "Outdoor")
+// Where2Go fokus tempat makan & minum.
+internal val CATEGORIES = listOf("Kafe", "Restoran", "Warung Makan", "Street Food", "Bakery & Dessert", "Lainnya")
+internal val MAP_TAGS = listOf(
+    // Suasana
+    "Tenang", "Ramai", "Nugas", "Nongkrong", "Date", "Ramah Anak", "Instagramable", "Live Music", "Outdoor",
+    // Harga & waktu
+    "Budget", "Porsi Besar", "Sarapan", "Brunch", "Makan Siang", "Makan Malam", "Buka Malam",
+    // Jenis makanan & minuman
+    "Ngopi", "Kopi Enak", "Masakan Nusantara", "Mie & Bakso", "Sate", "Martabak", "Pedas", "Jepang", "Western",
+    "Roti & Kue", "Dessert", "Vegetarian", "Halal", "Non-Halal",
+    // Fasilitas kerja
+    "Wi-Fi Kencang", "Colokan Banyak")
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -200,6 +401,8 @@ internal fun RegisterPlacePage(avatarUrl: String, onBack: () -> Unit, onBackToDa
     var addFacility by remember { mutableStateOf(false) }
     var newFacility by remember { mutableStateOf("") }
     var minOrder by remember { mutableStateOf("") }
+    var priceMin by remember { mutableStateOf("") }
+    var priceMax by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
 
     var busy by remember { mutableStateOf(false) }
@@ -314,6 +517,7 @@ internal fun RegisterPlacePage(avatarUrl: String, onBack: () -> Unit, onBackToDa
                             MAP_TAGS.forEach { t -> SelectPill(t, t in mapTags) { mapTags = if (t in mapTags) mapTags - t else mapTags + t } }
                         }
                     }
+                    BudgetFields(priceMin, { priceMin = it }, priceMax, { priceMax = it })
                     SoftField("Min. Order", minOrder, { minOrder = it.filter(Char::isDigit) }, placeholder = "0",
                         leading = { Text("Rp", color = InkSoft) }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
                     SoftField("Deskripsi Singkat", description, { description = it }, placeholder = "Ceritakan keunikan tempat kamu…",
@@ -344,7 +548,8 @@ internal fun RegisterPlacePage(avatarUrl: String, onBack: () -> Unit, onBackToDa
                                 withContext(Dispatchers.IO) {
                                     val uploaded = photoUri?.let { Where2GoBackend.uploadBusinessPhoto(context, it) }
                                     Where2GoBackend.submitBusiness(context, name, category, address, phone, description,
-                                        "$opening-$closing", facilities, mapTags, minOrder.toIntOrNull() ?: 0, latitude, longitude, uploaded)
+                                        "$opening-$closing", facilities, mapTags, minOrder.toIntOrNull() ?: 0, latitude, longitude, uploaded,
+                                        priceMin.toIntOrNull(), priceMax.toIntOrNull())
                                 }
                                 done = true
                             } catch (e: Exception) {

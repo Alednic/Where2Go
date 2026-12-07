@@ -20,6 +20,13 @@ import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Weekend
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.AddAPhoto
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -146,18 +153,109 @@ fun CheckInScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
             }
+
+            // ---- Foto ulasan (opsional, +10 poin) ----
+            ReviewPhotoPicker(vm.photoUri, onPick = vm::setPhoto)
+
+            // ---- Ringkasan poin: makin lengkap ulasannya, makin banyak poinnya ----
+            PointsBreakdown(
+                hasComment = vm.comment.trim().length >= CheckInOptions.MIN_COMMENT_FOR_BONUS,
+                hasPhoto = vm.photoUri != null,
+                total = vm.pointsPreview
+            )
         }
     }
 
+    var showRating by remember { androidx.compose.runtime.mutableStateOf(false) }
     if (vm.showSuccess) {
         AlertDialog(
             onDismissRequest = {},
+            icon = {
+                androidx.compose.foundation.Image(
+                    androidx.compose.ui.res.painterResource(org.umn.where2go.R.drawable.maskot_senang), null,
+                    Modifier.size(90.dp)
+                )
+            },
             title = { Text("Check-in berhasil!") },
-            text = { Text("Check-in tersimpan. Kamu mendapat 10 poin Where2Go!") },
+            text = {
+                Text(
+                    "Kamu mendapat ${vm.pointsEarned} poin Where2Go." +
+                        if (vm.pointsEarned < 25) "\nTambahkan komentar dan foto di check-in berikutnya untuk poin maksimal 25." else "\nPoin maksimal, terima kasih sudah berbagi lengkap!"
+                )
+            },
             confirmButton = {
-                TextButton(onClick = { vm.dismissSuccess(); onDone() }) { Text("OK") }
+                TextButton(onClick = {
+                    vm.dismissSuccess()
+                    if (vm.askAppRating) showRating = true else onDone()
+                }) { Text("OK") }
             }
         )
+    }
+    if (showRating) {
+        AppRatingDialog(onClose = { showRating = false; vm.dismissAppRating(); onDone() })
+    }
+}
+
+@Composable
+private fun ReviewPhotoPicker(uri: android.net.Uri?, onPick: (android.net.Uri?) -> Unit) {
+    val picker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.GetContent()
+    ) { if (it != null) onPick(it) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(Icons.Filled.PhotoCamera, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
+            Text("FOTO", fontWeight = FontWeight.ExtraBold, style = MaterialTheme.typography.titleSmall)
+            Text("+10 poin", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.labelMedium)
+        }
+        Surface(
+            onClick = { picker.launch("image/*") }, shape = RoundedCornerShape(16.dp), color = ChartBar,
+            modifier = Modifier.fillMaxWidth().height(if (uri != null) 190.dp else 96.dp)
+        ) {
+            if (uri != null) {
+                Box {
+                    coil3.compose.AsyncImage(uri, "Foto ulasan", Modifier.fillMaxSize(),
+                        contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                    Surface(onClick = { onPick(null) }, shape = CircleShape, color = Color.Black.copy(alpha = 0.55f),
+                        modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).size(32.dp)) {
+                        Box(contentAlignment = Alignment.Center) { Icon(Icons.Filled.Close, "Hapus foto", tint = Color.White, modifier = Modifier.size(18.dp)) }
+                    }
+                }
+            } else {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                    Icon(Icons.Filled.AddAPhoto, null, tint = SubtleGray)
+                    Text("Tambah foto suasana atau makanan", style = MaterialTheme.typography.labelLarge, color = SubtleGray)
+                    Text("JPG/PNG, maks. 5 MB", style = MaterialTheme.typography.labelSmall, color = SubtleGray)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PointsBreakdown(hasComment: Boolean, hasPhoto: Boolean, total: Int) {
+    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.primaryContainer) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Poin check-in ini", fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
+                Text("$total / 25", fontWeight = FontWeight.ExtraBold, color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.titleMedium)
+            }
+            PointRow("Pilih vibe & tag", "+10", true)
+            PointRow("Komentar (min. ${CheckInOptions.MIN_COMMENT_FOR_BONUS} huruf)", "+5", hasComment)
+            PointRow("Foto", "+10", hasPhoto)
+        }
+    }
+}
+
+@Composable
+private fun PointRow(label: String, value: String, done: Boolean) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(if (done) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked, null,
+            tint = if (done) MaterialTheme.colorScheme.primary else SubtleGray, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+        Text(value, fontWeight = FontWeight.Bold, color = if (done) MaterialTheme.colorScheme.primary else SubtleGray)
     }
 }
 

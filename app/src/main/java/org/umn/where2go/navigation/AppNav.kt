@@ -148,8 +148,14 @@ fun AppNav(
                 navController.navigateToTab(route)
             },
             onCheckInClick = {
-                exploreVm.places.firstOrNull()?.id?.let { id ->
-                    navController.navigate(Routes.checkIn(id))
+                // Check-in langsung ke tempat terdekat. Kalau lokasi belum ada, cari dulu lalu lanjut.
+                exploreVm.ensureUserLocation(context) {
+                    val target = exploreVm.nearestPlace() ?: exploreVm.places.firstOrNull()
+                    if (exploreVm.nearestPlace() == null) {
+                        android.widget.Toast.makeText(context,
+                            "Lokasi belum ditemukan, jadi tempat terdekat belum bisa dipilih.", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                    target?.id?.let { id -> navController.navigate(Routes.checkIn(id)) }
                 }
             }
         )
@@ -225,7 +231,7 @@ fun AppNav(
             LocationSearchScreen(
                 onBack = { navController.popBackStack() },
                 onLocationChosen = { lat, lon ->
-                    exploreVm.updateUserLocation(lat, lon)
+                    exploreVm.saveManualLocation(context, lat, lon)
                     goAfterLocation()
                 }
             )

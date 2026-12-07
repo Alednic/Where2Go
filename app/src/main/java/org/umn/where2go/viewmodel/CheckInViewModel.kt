@@ -13,6 +13,7 @@ import kotlinx.coroutines.withContext
 import org.umn.where2go.data.Place
 import org.umn.where2go.data.SupabaseCheckInRepository
 import org.umn.where2go.data.Vibe
+import org.umn.where2go.data.Where2GoBackend
 import java.util.UUID
 
 object CheckInOptions {
@@ -21,6 +22,8 @@ object CheckInOptions {
     val activities = listOf("Cocok nugas", "Nongkrong", "Meeting", "Solo Time", "Date")
     val prices = listOf("Affordable", "Mid-range", "Premium")
     const val MAX_COMMENT = 200
+    /** Komentar minimal sepanjang ini untuk bonus +5 poin (sama dengan aturan di server). */
+    const val MIN_COMMENT_FOR_BONUS = 15
 }
 
 class CheckInViewModel : ViewModel() {
@@ -34,6 +37,12 @@ class CheckInViewModel : ViewModel() {
     var isSubmitting by mutableStateOf(false); private set
     var showSuccess by mutableStateOf(false); private set
     var errorMessage by mutableStateOf<String?>(null); private set
+    /** Foto ulasan (opsional). */
+    var photoUri by mutableStateOf<android.net.Uri?>(null); private set
+    /** Poin yang benar-benar didapat (dihitung server). */
+    var pointsEarned by mutableStateOf(10); private set
+    /** Muncul sekali setelah check-in ke-3: ajakan menilai aplikasi. */
+    var askAppRating by mutableStateOf(false); private set
     private var prefilled = false
     private var pendingRequestId: String? = null
 
@@ -76,6 +85,13 @@ class CheckInViewModel : ViewModel() {
     }
 
     fun selectPrice(value: String) { pendingRequestId = null; price = value }
+    fun setPhoto(uri: android.net.Uri?) { pendingRequestId = null; photoUri = uri }
+
+    /** Perkiraan poin: tag 10, komentar min. 15 huruf +5, foto +10 (aturan sama dengan server). */
+    val pointsPreview: Int
+        get() = 10 + (if (comment.trim().length >= CheckInOptions.MIN_COMMENT_FOR_BONUS) 5 else 0) + (if (photoUri != null) 10 else 0)
+
+    fun dismissAppRating() { askAppRating = false }
     fun selectPlaceRating(value: Int) { pendingRequestId = null; placeRating = value }
 
     fun onComment(value: String) {
@@ -99,13 +115,15 @@ class CheckInViewModel : ViewModel() {
         val selectedActivities = activities.toList()
         val selectedComment = comment
         val selectedRating = placeRating
+        val selectedPhoto = photoUri
 
         viewModelScope.launch {
             isSubmitting = true
             errorMessage = null
             showSuccess = false
             try {
-                withContext(Dispatchers.IO) {
+                pointsEarned = withContext(Dispatchers.IO) {
+                    val photoUrl = selectedPhoto?.let { Where2GoBackend.uploadCheckInPhoto(context, it) }
                     SupabaseCheckInRepository.submit(
                         context = context.applicationContext,
                         placeId = placeId,
@@ -115,11 +133,21 @@ class CheckInViewModel : ViewModel() {
                         priceLevel = selectedPrice.toDatabasePriceLevel(),
                         comment = selectedComment,
                         placeRating = selectedRating,
-                        clientRequestId = requestId
+                        clientRequestId = requestId,
+                        photoUrl = photoUrl
                     )
                 }
                 showSuccess = true
                 pendingRequestId = null
+                photoUri = null
+                // Ajakan menilai aplikasi: sekali saja, setelah check-in ke-3.
+                val prefs = context.getSharedPreferences("where2go_feedback", Context.MODE_PRIVATE)
+                val count = prefs.getInt("checkin_count", 0) + 1
+                prefs.edit().putInt("checkin_count", count).apply()
+                if (count >= 3 && !prefs.getBoolean("rating_asked", false)) {
+                    prefs.edit().putBoolean("rating_asked", true).apply()
+                    askAppRating = true
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {

@@ -20,6 +20,8 @@ import androidx.compose.material3.*
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.material.icons.filled.Casino
+import kotlin.math.roundToInt
+import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -55,17 +57,29 @@ fun ExploreScreen(
     onThemeChange: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
-    LaunchedEffect(vm) { vm.loadFavorites(context) }
-    var surprise by remember { mutableStateOf<Place?>(null) }
+    LaunchedEffect(vm) {
+        vm.loadFavorites(context)
+        // Supaya jarak tetap muncul walau aplikasi dibuka langsung ke Explore (sudah login).
+        vm.ensureUserLocation(context)
+        vm.loadPreferences(context)
+    }
+    var surprise by remember { mutableStateOf<ExploreViewModel.SurprisePick?>(null) }
+    var showBudget by remember { mutableStateOf(false) }
+    if (showBudget) {
+        BudgetSheet(
+            initialMin = vm.budgetMin, initialMax = vm.budgetMax,
+            countFor = vm::countInBudget,
+            onApply = { min, max -> vm.applyBudget(min, max); showBudget = false },
+            onReset = { vm.selectFilter(ExploreFilter.ALL); showBudget = false },
+            onDismiss = { showBudget = false }
+        )
+    }
     surprise?.let { picked ->
         SurpriseDialog(
-            place = picked,
+            pick = picked,
             onDismiss = { surprise = null },
-            onOpen = { surprise = null; onPlaceClick(picked.id) },
-            onShuffle = {
-                val pool = vm.filteredPlaces
-                surprise = pool.filter { it.id != picked.id }.ifEmpty { pool }.randomOrNull()
-            }
+            onOpen = { surprise = null; onPlaceClick(picked.place.id) },
+            onShuffle = { surprise = vm.pickSurprise(excludeId = picked.place.id) }
         )
     }
     Scaffold(
@@ -127,8 +141,33 @@ fun ExploreScreen(
                     FilterPill(
                         filter = filter,
                         selected = vm.filter == filter,
-                        onClick = { vm.selectFilter(filter) }
+                        // Pill Budget membuka pengatur range harga; labelnya menampilkan range aktif.
+                        label = if (filter == ExploreFilter.BUDGET && vm.filter == filter) vm.budgetLabel else filter.label,
+                        onClick = { if (filter == ExploreFilter.BUDGET) showBudget = true else vm.selectFilter(filter) }
                     )
+                }
+            }
+
+            // Status lokasi untuk jarak: mencari / gagal (dengan tombol coba lagi).
+            if (!vm.hasUserLocation) {
+                Row(
+                    Modifier.padding(start = 24.dp, end = 16.dp, top = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Filled.LocationOn, null, Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        if (vm.isLocating) "Mencari lokasimu untuk menghitung jarak…"
+                        else "Lokasi belum ditemukan. Nyalakan GPS/Location di HP.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                    if (!vm.isLocating) {
+                        TextButton(onClick = { vm.ensureUserLocation(context, force = true) }) {
+                            Text("Coba lagi", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
                 }
             }
 
@@ -179,11 +218,13 @@ fun ExploreScreen(
                         verticalArrangement = Arrangement.spacedBy(16.dp)
                     ) {
                         item(key = "surprise") {
-                            SurpriseMeCard(onClick = {
-                                // Acak dari daftar yang sedang tampil (ikut filter & pencarian).
-                                val pool = vm.filteredPlaces
-                                surprise = pool.filter { it.id != surprise?.id }.ifEmpty { pool }.randomOrNull()
-                            })
+                            SurpriseMeCard(
+                                subtitle = if (vm.preferences.isNotEmpty()) "Sesuai vibe kamu, di sekitar sini"
+                                else "Temukan tempat random seru di sekitarmu",
+                                onClick = {
+                                    // Sekitar lokasi + preferensi, ikut filter & pencarian yang aktif.
+                                    surprise = vm.pickSurprise(excludeId = surprise?.place?.id)
+                                })
                         }
                         items(
                             vm.filteredPlaces,
@@ -203,8 +244,49 @@ fun ExploreScreen(
     }
 }
 
+private val BUDGET_PRESETS = listOf(
+    Triple("Hemat", 0, 25_000), Triple("Rp25–50rb", 25_000, 50_000),
+    Triple("Rp50–100rb", 50_000, 100_000), Triple("> Rp100rb", 100_000, org.umn.where2go.viewmodel.BUDGET_SLIDER_MAX)
+)
+
+/** Pengatur range budget per orang: preset cepat + slider dua ujung (kelipatan Rp5.000). */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SurpriseMeCard(onClick: () -> Unit) {
+private fun BudgetSheet(
+    initialMin: Int, initialMax: Int, countFor: (Int, Int) -> Int,
+    onApply: (Int, Int) -> Unit, onReset: () -> Unit, onDismiss: () -> Unit
+) {
+    val maxValue = org.umn.where2go.viewmodel.BUDGET_SLIDER_MAX.toFloat()
+    var range by remember { mutableStateOf(initialMin.toFloat()..initialMax.toFloat()) }
+    val lo = (range.start / 5000).roundToInt() * 5000
+    val hi = (range.endInclusive / 5000).roundToInt() * 5000
+    fun k(v: Int) = "Rp${v / 1000}rb"
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Text("Budget per orang", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
+            Text(
+                if (hi >= maxValue) "${k(lo)} ke atas" else "${k(lo)} – ${k(hi)}",
+                style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold
+            )
+            RangeSlider(value = range, onValueChange = { range = it }, valueRange = 0f..maxValue, steps = 39)
+            Row { Text("Rp0", style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f)); Text("Rp200rb+", style = MaterialTheme.typography.labelSmall) }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                BUDGET_PRESETS.forEach { (label, a, b) ->
+                    FilterChip(selected = lo == a && hi == b, onClick = { range = a.toFloat()..b.toFloat() }, label = { Text(label) })
+                }
+            }
+            Text("${countFor(lo, hi)} tempat cocok. Tempat yang belum punya data harga memakai perkiraan dari tingkat harganya.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(onClick = onReset, modifier = Modifier.weight(1f)) { Text("Semua harga") }
+                Button(onClick = { onApply(lo, hi) }, modifier = Modifier.weight(1f)) { Text("Terapkan") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SurpriseMeCard(subtitle: String, onClick: () -> Unit) {
     Surface(onClick = onClick, shape = RoundedCornerShape(16.dp), shadowElevation = 3.dp, modifier = Modifier.fillMaxWidth()) {
         Row(
             Modifier
@@ -219,7 +301,7 @@ private fun SurpriseMeCard(onClick: () -> Unit) {
                     Spacer(Modifier.width(6.dp))
                     Icon(Icons.Filled.Casino, null, tint = Color.White, modifier = Modifier.size(20.dp))
                 }
-                Text("Temukan tempat random seru", color = Color.White.copy(alpha = 0.9f),
+                Text(subtitle, color = Color.White.copy(alpha = 0.9f),
                     style = MaterialTheme.typography.bodySmall)
             }
             Image(painterResource(R.drawable.maskot_senang), null, Modifier.size(52.dp), contentScale = ContentScale.Fit)
@@ -228,7 +310,8 @@ private fun SurpriseMeCard(onClick: () -> Unit) {
 }
 
 @Composable
-private fun SurpriseDialog(place: Place, onDismiss: () -> Unit, onOpen: () -> Unit, onShuffle: () -> Unit) {
+private fun SurpriseDialog(pick: ExploreViewModel.SurprisePick, onDismiss: () -> Unit, onOpen: () -> Unit, onShuffle: () -> Unit) {
+    val place = pick.place
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Image(painterResource(R.drawable.maskot_senang), null, Modifier.size(90.dp), contentScale = ContentScale.Fit) },
@@ -248,6 +331,15 @@ private fun SurpriseDialog(place: Place, onDismiss: () -> Unit, onOpen: () -> Un
                         .filterNotNull().joinToString(" · "),
                     style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary
                 )
+                // Alasan dipilih: preferensi yang cocok + area pencarian.
+                val why = buildList {
+                    if (pick.matched.isNotEmpty()) add("Cocok dengan vibe kamu: ${pick.matched.joinToString(", ")}")
+                    pick.radiusKm?.let { add("Dipilih dari tempat dalam radius ${it.toInt()} km") }
+                }
+                if (why.isNotEmpty()) {
+                    Text(why.joinToString("\n"), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
         },
         confirmButton = { Button(onClick = onOpen) { Text("Lihat Detail") } },
@@ -312,6 +404,7 @@ private fun ExploreFilter.style(primary: Color) = when (this) {
 private fun FilterPill(
     filter: ExploreFilter,
     selected: Boolean,
+    label: String = filter.label,
     onClick: () -> Unit
 ) {
     val style = filter.style(MaterialTheme.colorScheme.primary)
@@ -331,7 +424,7 @@ private fun FilterPill(
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Text(
-                text = filter.label,
+                text = label,
                 fontWeight = FontWeight.Bold,
                 style = MaterialTheme.typography.labelLarge,
                 color = if (selected) Color.White else InkDark
