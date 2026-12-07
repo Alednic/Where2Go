@@ -154,6 +154,7 @@ fun OnboardingScreen(onDone: () -> Unit) {
 @Composable
 fun SignInScreen(vm: AuthViewModel, onAuthenticated: () -> Unit, onSignUp: () -> Unit, onForgot: () -> Unit) {
     val context = LocalContext.current
+    val accountVm: org.umn.where2go.viewmodel.AccountViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
     LaunchedEffect(Unit) { vm.setMode(register = false) }
     Scaffold(containerColor = MaterialTheme.colorScheme.background) { padding ->
         Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 28.dp),
@@ -182,6 +183,7 @@ fun SignInScreen(vm: AuthViewModel, onAuthenticated: () -> Unit, onSignUp: () ->
 @Composable
 fun SignUpScreen(vm: AuthViewModel, onAuthenticated: () -> Unit, onBack: () -> Unit) {
     val context = LocalContext.current
+    val accountVm: org.umn.where2go.viewmodel.AccountViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
     LaunchedEffect(Unit) { vm.setMode(register = true) }
     Scaffold(containerColor = MaterialTheme.colorScheme.background) { padding ->
         Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 28.dp),
@@ -212,6 +214,7 @@ fun SignUpScreen(vm: AuthViewModel, onAuthenticated: () -> Unit, onBack: () -> U
 
 @Composable
 fun ForgotPasswordScreen(initialEmail: String, onBack: () -> Unit) {
+    val accountVm: org.umn.where2go.viewmodel.AccountViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
     val scope = rememberCoroutineScope()
     var email by remember { mutableStateOf(initialEmail) }
     var busy by remember { mutableStateOf(false) }
@@ -234,7 +237,7 @@ fun ForgotPasswordScreen(initialEmail: String, onBack: () -> Unit) {
                     if (error == null) scope.launch {
                         busy = true
                         try {
-                            withContext(Dispatchers.IO) { Where2GoBackend.sendPasswordReset(email) }
+                            withContext(Dispatchers.IO) { accountVm.sendPasswordReset(email) }
                             sent = true
                         } catch (e: Exception) { error = e.message ?: "Email gagal dikirim." }
                         busy = false
@@ -258,6 +261,7 @@ fun ForgotPasswordScreen(initialEmail: String, onBack: () -> Unit) {
 
 @Composable
 fun ResetPasswordScreen(recoveryToken: String?, linkError: String?, onDone: () -> Unit) {
+    val accountVm: org.umn.where2go.viewmodel.AccountViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
     val scope = rememberCoroutineScope()
     var password by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf("") }
@@ -284,7 +288,7 @@ fun ResetPasswordScreen(recoveryToken: String?, linkError: String?, onDone: () -
                     if (error == null && recoveryToken != null) scope.launch {
                         busy = true
                         try {
-                            withContext(Dispatchers.IO) { Where2GoBackend.setNewPassword(recoveryToken, password) }
+                            withContext(Dispatchers.IO) { accountVm.setNewPassword(recoveryToken, password) }
                             done = true
                         } catch (e: Exception) { error = e.message }
                         busy = false
@@ -306,6 +310,7 @@ fun ResetPasswordScreen(recoveryToken: String?, linkError: String?, onDone: () -
 @Composable
 fun SetupProfileScreen(onDone: () -> Unit) {
     val context = LocalContext.current
+    val accountVm: org.umn.where2go.viewmodel.AccountViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
     val scope = rememberCoroutineScope()
     var username by remember { mutableStateOf("") }
     var photo by remember { mutableStateOf<Uri?>(null) }
@@ -335,8 +340,8 @@ fun SetupProfileScreen(onDone: () -> Unit) {
                     busy = true
                     try {
                         withContext(Dispatchers.IO) {
-                            val avatar = photo?.let { Where2GoBackend.uploadProfilePhoto(context, it) }
-                            Where2GoBackend.saveProfile(context, username, username, "", avatar)
+                            val avatar = photo?.let { accountVm.uploadProfilePhoto(it) }
+                            accountVm.saveProfile(username, username, "", avatar)
                         }
                         onDone()
                     } catch (e: Exception) {
@@ -358,6 +363,7 @@ private fun themedSoft() = org.umn.where2go.ui.theme.themed(Color(0xFFF2EEEC), C
 @Composable
 fun AllowLocationScreen(onLocationFound: (Double, Double) -> Unit, onContinue: () -> Unit, onManual: () -> Unit) {
     val context = LocalContext.current
+    val accountVm: org.umn.where2go.viewmodel.AccountViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
     var detecting by remember { mutableStateOf(false) }
     fun continueWithLocation() {
         detecting = true
@@ -421,6 +427,7 @@ private fun searchLocations(query: String): List<LocationResult> {
 @Composable
 fun LocationSearchScreen(onBack: () -> Unit, onLocationChosen: (Double, Double) -> Unit) {
     val context = LocalContext.current
+    val accountVm: org.umn.where2go.viewmodel.AccountViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
     val scope = rememberCoroutineScope()
     val keyboard = LocalSoftwareKeyboardController.current
     var query by remember { mutableStateOf("") }
@@ -493,6 +500,7 @@ fun LocationSearchScreen(onBack: () -> Unit, onLocationChosen: (Double, Double) 
 @Composable
 fun PreferenceSetupScreen(onBack: () -> Unit, onDone: () -> Unit) {
     val context = LocalContext.current
+    val accountVm: org.umn.where2go.viewmodel.AccountViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
     val scope = rememberCoroutineScope()
     var selected by remember { mutableStateOf(setOf<String>()) }
     var busy by remember { mutableStateOf(false) }
@@ -523,7 +531,7 @@ fun PreferenceSetupScreen(onBack: () -> Unit, onDone: () -> Unit) {
                     scope.launch {
                         busy = true
                         try {
-                            if (selected.isNotEmpty()) withContext(Dispatchers.IO) { Where2GoBackend.savePreferences(context, selected) }
+                            if (selected.isNotEmpty()) withContext(Dispatchers.IO) { accountVm.savePreferences(selected) }
                             onDone()
                         } catch (e: Exception) { error = e.message ?: "Preferensi gagal disimpan." }
                         busy = false

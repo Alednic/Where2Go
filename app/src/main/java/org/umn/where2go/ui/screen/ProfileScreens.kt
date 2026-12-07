@@ -48,6 +48,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.umn.where2go.R
+import org.umn.where2go.viewmodel.ProfileViewModel
 import org.umn.where2go.data.Where2GoBackend
 import org.umn.where2go.data.Where2GoBackend.CheckInHistory
 import org.umn.where2go.ui.components.PhotoBox
@@ -69,6 +70,7 @@ internal val PREFERENCE_TAGS = listOf("Date", "Ngopi", "Ramai", "Kreatif", "Tena
 @Composable
 fun ProfileScreen(bottomBar: @Composable () -> Unit, onSignedOut: () -> Unit) {
     val context = LocalContext.current
+    val accountVm: org.umn.where2go.viewmodel.AccountViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
     val scope = rememberCoroutineScope()
     val stack = remember { mutableStateListOf(ProfilePage.HOME) }
     val page = stack.last()
@@ -77,35 +79,27 @@ fun ProfileScreen(bottomBar: @Composable () -> Unit, onSignedOut: () -> Unit) {
     BackHandler(enabled = stack.size > 1) { back() }
     var paywallTarget by remember { mutableStateOf(ProfilePage.STATS) }
 
-    var profile by remember { mutableStateOf<Where2GoBackend.Profile?>(null) }
-    var preferences by remember { mutableStateOf(setOf<String>()) }
-    var history by remember { mutableStateOf<List<CheckInHistory>>(emptyList()) }
-    var loading by remember { mutableStateOf(true) }
-    var error by remember { mutableStateOf<String?>(null) }
+    // MVVM: semua data & aksi Profil lewat ProfileViewModel (data dari Room, tetap jalan offline).
+    val vm: ProfileViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+    val profile by vm.profile.collectAsState()
+    val history by vm.history.collectAsState()
+    val syncStatus by vm.syncStatus.collectAsState()
+    val preferences = vm.preferences
+    val loading = vm.loading && profile == null
+    val error = vm.error
     var historyClearedAt by remember {
         mutableLongStateOf(context.getSharedPreferences(LOCAL_PREFS, Context.MODE_PRIVATE).getLong(KEY_HISTORY_CLEARED, 0L))
     }
 
-    LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) {
-            runCatching { Where2GoBackend.profile(context) }.onSuccess { profile = it }.onFailure { error = it.message }
-            runCatching { Where2GoBackend.preferences(context) }.onSuccess { preferences = it }
-            runCatching { Where2GoBackend.myCheckIns(context) }.onSuccess { history = it }
-                .onFailure { if (error == null) error = it.message }
-        }
-        loading = false
-    }
-
-    val signOut: () -> Unit = {
-        scope.launch { withContext(Dispatchers.IO) { Where2GoBackend.signOut(context) }; onSignedOut() }
-    }
+    val signOut: () -> Unit = { vm.signOut(onSignedOut) }
 
     when (page) {
         ProfilePage.HOME -> ProfileHome(
             bottomBar = bottomBar, profile = profile, history = history,
             visibleHistory = history.filter { (parseIso(it.createdAt)?.time ?: Long.MAX_VALUE) > historyClearedAt },
-            loading = loading, error = error,
-            onSettings = { open(ProfilePage.SETTINGS) }, onMyShop = { open(ProfilePage.DASHBOARD) }
+            loading = loading, error = error, syncStatus = syncStatus,
+            onSettings = { open(ProfilePage.SETTINGS) }, onMyShop = { open(ProfilePage.DASHBOARD) },
+            onEditCheckIn = vm::updateCheckIn, onDeleteCheckIn = vm::deleteCheckIn, onRetryCheckIn = vm::retryCheckIn
         )
         ProfilePage.SETTINGS -> SettingsPage(
             profile = profile, onBack = ::back, onEdit = { open(ProfilePage.EDIT) },
@@ -124,7 +118,7 @@ fun ProfileScreen(bottomBar: @Composable () -> Unit, onSignedOut: () -> Unit) {
         )
         ProfilePage.EDIT -> EditProfilePage(
             profile = profile, preferences = preferences, onBack = ::back,
-            onSaved = { updated, prefs -> profile = updated; preferences = prefs; back() }
+            onSaved = { updated, prefs -> vm.onProfileSaved(updated, prefs); back() }
         )
         ProfilePage.FAVORITES -> FavoritesPage(onBack = ::back)
         ProfilePage.ADMIN_PLACES -> AdminPlacesPage(onBack = ::back)
@@ -192,10 +186,16 @@ private fun ProfileHome(
     visibleHistory: List<CheckInHistory>,
     loading: Boolean,
     error: String?,
+    syncStatus: org.umn.where2go.data.sync.SyncStatus,
     onSettings: () -> Unit,
-    onMyShop: () -> Unit
+    onMyShop: () -> Unit,
+    onEditCheckIn: (requestId: String, vibe: String, comment: String, rating: Int?) -> Unit,
+    onDeleteCheckIn: (requestId: String) -> Unit,
+    onRetryCheckIn: (requestId: String) -> Unit
 ) {
     var badgeDialog by remember { mutableStateOf<BadgeDef?>(null) }
+    var editing by remember { mutableStateOf<CheckInHistory?>(null) }
+    var deleting by remember { mutableStateOf<CheckInHistory?>(null) }
     var showAllBadges by remember { mutableStateOf(false) }
     val points = profile?.points ?: 0
     val level = levelOf(points)
@@ -207,6 +207,8 @@ private fun ProfileHome(
             item {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text("Profil", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    SyncStatusChip(syncStatus)
+                    Spacer(Modifier.width(8.dp))
                     Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surface, shadowElevation = 3.dp) {
                         IconButton(onClick = onSettings) { Icon(Icons.Filled.Settings, "Setting") }
                     }
@@ -297,12 +299,27 @@ private fun ProfileHome(
                     WhiteCard {
                         visibleHistory.take(20).forEachIndexed { index, item ->
                             if (index > 0) HorizontalDivider(Modifier.padding(vertical = 10.dp), color = CardStroke)
-                            HistoryRow(item)
+                            HistoryRow(item, onEdit = { editing = item }, onDelete = { deleting = item },
+                                onRetry = { onRetryCheckIn(item.requestId) })
                         }
                     }
                 }
             }
         }
+    }
+
+    editing?.let { item ->
+        EditCheckInDialog(item, onDismiss = { editing = null }, onSave = { vibe, comment, rating ->
+            onEditCheckIn(item.requestId, vibe, comment, rating); editing = null
+        })
+    }
+    deleting?.let { item ->
+        AlertDialog(onDismissRequest = { deleting = null },
+            title = { Text("Hapus check-in di ${item.placeName}?") },
+            text = { Text("Check-in dan poinnya ikut dihapus. Kalau sedang offline, penghapusan dikirim otomatis saat online.") },
+            confirmButton = { TextButton(onClick = { onDeleteCheckIn(item.requestId); deleting = null }) {
+                Text("Hapus", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Batal") } })
     }
 
     badgeDialog?.let { badge ->
@@ -362,17 +379,74 @@ private fun BadgeCircle(name: String, icon: ImageVector, baseColor: Color, earne
 }
 
 @Composable
-private fun HistoryRow(item: CheckInHistory) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        PhotoBox(null, Modifier.size(46.dp), fallback = Vermilion, shape = RoundedCornerShape(12.dp), imageUrl = item.imageUrl)
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(item.placeName, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(friendlyTime(item.createdAt), fontSize = 11.sp, color = InkSoft)
+private fun HistoryRow(item: CheckInHistory, onEdit: () -> Unit, onDelete: () -> Unit, onRetry: () -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            PhotoBox(null, Modifier.size(46.dp), fallback = Vermilion, shape = RoundedCornerShape(12.dp),
+                imageUrl = item.imageUrl ?: item.localPhotoPath)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(item.placeName, fontWeight = FontWeight.Bold, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(friendlyTime(item.createdAt) + (item.points?.let { " · +$it poin" } ?: ""), fontSize = 11.sp, color = InkSoft)
+                // Status sinkron per item
+                when (item.syncState) {
+                    "PENDING_CREATE", "PENDING_UPDATE" -> Text("⏳ Menunggu sinkron", fontSize = 10.sp, color = Color(0xFFD97706))
+                    "FAILED" -> Text("⚠ Gagal sinkron: ${item.error.orEmpty()}", fontSize = 10.sp,
+                        color = MaterialTheme.colorScheme.error, maxLines = 2)
+                    else -> Unit
+                }
+            }
+            val (bg, fg) = vibeColors(item.vibe)
+            SmallChip(vibeLabel(item.vibe), bg, fg)
+            Box {
+                IconButton(onClick = { menu = true }, modifier = Modifier.size(36.dp)) { Icon(Icons.Filled.MoreVert, "Pilihan check-in") }
+                DropdownMenu(menu, { menu = false }) {
+                    if (item.syncState == "FAILED") DropdownMenuItem(text = { Text("Coba kirim lagi") },
+                        leadingIcon = { Icon(Icons.Filled.Refresh, null) }, onClick = { menu = false; onRetry() })
+                    DropdownMenuItem(text = { Text("Edit") }, leadingIcon = { Icon(Icons.Filled.Edit, null) },
+                        onClick = { menu = false; onEdit() })
+                    DropdownMenuItem(text = { Text("Hapus", color = MaterialTheme.colorScheme.error) },
+                        leadingIcon = { Icon(Icons.Filled.Delete, null, tint = MaterialTheme.colorScheme.error) },
+                        onClick = { menu = false; onDelete() })
+                }
+            }
         }
-        val (bg, fg) = vibeColors(item.vibe)
-        SmallChip(vibeLabel(item.vibe), bg, fg)
+        if (item.comment.isNotBlank()) Text("“${item.comment}”", fontSize = 12.sp, color = InkSoft,
+            modifier = Modifier.padding(start = 58.dp, top = 2.dp), maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
+}
+
+/** Ubah vibe, nilai, dan komentar check-in; bisa saat offline (dikirim otomatis nanti). */
+@Composable
+private fun EditCheckInDialog(item: CheckInHistory, onDismiss: () -> Unit, onSave: (String, String, Int?) -> Unit) {
+    var vibe by remember { mutableStateOf(item.vibe) }
+    var comment by remember { mutableStateOf(item.comment) }
+    var rating by remember { mutableStateOf(item.rating) }
+    AlertDialog(onDismissRequest = onDismiss,
+        title = { Text("Edit check-in") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(item.placeName, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("QUIET" to "Tenang", "LIVELY" to "Ramai", "STUDY" to "Fokus").forEach { (code, label) ->
+                        FilterChip(selected = vibe == code, onClick = { vibe = code }, label = { Text(label) })
+                    }
+                }
+                Row {
+                    (1..5).forEach { i ->
+                        IconButton(onClick = { rating = i }, modifier = Modifier.size(36.dp)) {
+                            Icon(if ((rating ?: 0) >= i) Icons.Filled.Star else Icons.Filled.StarBorder, "Nilai $i",
+                                tint = Color(0xFFE5B112))
+                        }
+                    }
+                }
+                OutlinedTextField(comment, { comment = it.take(200) }, minLines = 3, modifier = Modifier.fillMaxWidth(),
+                    placeholder = { Text("Komentar (min. 15 huruf untuk +5 poin)") })
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSave(vibe, comment, rating) }) { Text("Simpan") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Batal") } })
 }
 
 /* ============================== SETTING ============================== */
@@ -392,6 +466,7 @@ private fun SettingsPage(
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
+    val accountVm: org.umn.where2go.viewmodel.AccountViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
     val scope = rememberCoroutineScope()
     var confirmHistory by remember { mutableStateOf(false) }
     var showLanguage by remember { mutableStateOf(false) }
@@ -486,6 +561,7 @@ private fun EditProfilePage(
     onSaved: (Where2GoBackend.Profile?, Set<String>) -> Unit
 ) {
     val context = LocalContext.current
+    val accountVm: org.umn.where2go.viewmodel.AccountViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
     val scope = rememberCoroutineScope()
     var name by remember { mutableStateOf(profile?.name.orEmpty()) }
     var username by remember { mutableStateOf(profile?.username.orEmpty()) }
@@ -501,7 +577,7 @@ private fun EditProfilePage(
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { if (it != null) photoUri = it }
 
     LaunchedEffect(Unit) {
-        runCatching { withContext(Dispatchers.IO) { Where2GoBackend.account(context) } }.onSuccess { acc ->
+        runCatching { withContext(Dispatchers.IO) { accountVm.account() } }.onSuccess { acc ->
             if (acc.email.isNotBlank()) email = acc.email
             phone = acc.phone.removePrefix("+62")
         }
@@ -553,11 +629,11 @@ private fun EditProfilePage(
                         busy = true; message = null
                         try {
                             val avatar = withContext(Dispatchers.IO) {
-                                val uploaded = photoUri?.let { Where2GoBackend.uploadProfilePhoto(context, it) } ?: profile?.avatarUrl.orEmpty()
-                                Where2GoBackend.saveProfile(context, name, username, bio, uploaded)
-                                Where2GoBackend.savePreferences(context, prefs)
+                                val uploaded = photoUri?.let { accountVm.uploadProfilePhoto(it) } ?: profile?.avatarUrl.orEmpty()
+                                accountVm.saveProfile(name, username, bio, uploaded)
+                                accountVm.savePreferences(prefs)
                                 val normalized = phone.trimStart('0').removePrefix("62")
-                                Where2GoBackend.updateAccount(context, if (normalized.isBlank()) "" else "+62$normalized",
+                                accountVm.updateAccount(if (normalized.isBlank()) "" else "+62$normalized",
                                     password.ifBlank { null })
                                 uploaded
                             }
@@ -579,13 +655,10 @@ private fun EditProfilePage(
 
 @Composable
 private fun FavoritesPage(onBack: () -> Unit) {
-    val context = LocalContext.current
-    var items by remember { mutableStateOf<List<Where2GoBackend.FavoritePlace>?>(null) }
-    var error by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(Unit) {
-        runCatching { withContext(Dispatchers.IO) { Where2GoBackend.favoritePlaces(context) } }
-            .onSuccess { items = it }.onFailure { error = it.message; items = emptyList() }
-    }
+    // Dibaca dari Room lewat ProfileViewModel: tetap tampil saat offline.
+    val vm: ProfileViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+    val items by vm.favoritePlaces.collectAsState(initial = null)
+    val error: String? = null
     Scaffold(containerColor = MaterialTheme.colorScheme.background) { padding ->
         Column(Modifier.padding(padding).fillMaxSize()) {
             BackHeader("Favourites", onBack)
@@ -663,6 +736,7 @@ private val FAQ = listOf(
 @Composable
 private fun HelpPage(onBack: () -> Unit, onFeedback: () -> Unit) {
     val context = LocalContext.current
+    val accountVm: org.umn.where2go.viewmodel.AccountViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
     var query by remember { mutableStateOf("") }
     var category by remember { mutableIntStateOf(-1) }
     var openSection by remember { mutableIntStateOf(-1) }

@@ -42,12 +42,13 @@ class AuthViewModel : ViewModel() {
         viewModelScope.launch {
             isLoading = true; errorMessage = null
             try {
-                val message = withContext(Dispatchers.IO) {
+                val repo = org.umn.where2go.data.repository.AccountRepository(context)
+                val message = run {
                     if (isRegister) {
-                        val session = Where2GoBackend.signUp(context, name, email, password)
+                        val session = repo.signUp(name, email, password)
                         if (session == null) "Akun dibuat. Cek email untuk konfirmasi, lalu masuk." else null
                     } else {
-                        Where2GoBackend.signIn(context, email, password)
+                        repo.signIn(email, password)
                         null
                     }
                 }

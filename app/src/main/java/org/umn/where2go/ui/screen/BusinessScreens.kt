@@ -68,6 +68,7 @@ internal fun BusinessDashboardPage(
     onPaywall: (afterPage: String) -> Unit
 ) {
     val context = LocalContext.current
+    val bizVm: org.umn.where2go.viewmodel.BusinessViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
     val scope = rememberCoroutineScope()
     var items by remember { mutableStateOf<List<Where2GoBackend.OwnedPlace>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -77,9 +78,9 @@ internal fun BusinessDashboardPage(
     var busy by remember { mutableStateOf(false) }
 
     LaunchedEffect(reload) {
-        runCatching { withContext(Dispatchers.IO) { Where2GoBackend.myOwnedPlaces(context) } }
+        runCatching { withContext(Dispatchers.IO) { bizVm.myOwnedPlaces() } }
             .onSuccess { items = it; error = null }.onFailure { error = it.message; items = items ?: emptyList() }
-        proUntil = withContext(Dispatchers.IO) { runCatching { Where2GoBackend.partnerSubscriptionExpiry(context) }.getOrNull() }
+        proUntil = withContext(Dispatchers.IO) { runCatching { bizVm.partnerSubscriptionExpiry() }.getOrNull() }
     }
     val isAdmin = profile?.role == "admin"
     val hasPro = proUntil != null || isAdmin
@@ -182,10 +183,10 @@ internal fun BusinessDashboardPage(
                 TextButton(onClick = {
                     confirm = null
                     when (action) {
-                        "deactivate" -> run({ Where2GoBackend.setPlaceActive(context, place.placeId!!, false) }, "${place.name} dinonaktifkan.")
-                        "activate" -> run({ Where2GoBackend.setPlaceActive(context, place.placeId!!, true) }, "${place.name} aktif lagi.")
-                        "cancel" -> run({ Where2GoBackend.cancelSubmission(context, place.submissionId!!) }, "Pendaftaran dibatalkan.")
-                        else -> run({ Where2GoBackend.deletePlace(context, place.placeId!!) }, "${place.name} dihapus.")
+                        "deactivate" -> run({ bizVm.setPlaceActive(place.placeId!!, false) }, "${place.name} dinonaktifkan.")
+                        "activate" -> run({ bizVm.setPlaceActive(place.placeId!!, true) }, "${place.name} aktif lagi.")
+                        "cancel" -> run({ bizVm.cancelSubmission(place.submissionId!!) }, "Pendaftaran dibatalkan.")
+                        else -> run({ bizVm.deletePlace(place.placeId!!) }, "${place.name} dihapus.")
                     }
                 }) { Text(button, color = if (action == "delete" || action == "cancel") MaterialTheme.colorScheme.error else Vermilion) }
             },
@@ -279,6 +280,7 @@ private fun MenuButton(icon: ImageVector, label: String, onClick: () -> Unit, lo
 @Composable
 internal fun PartnerProPage(onBack: () -> Unit, onSubscribed: () -> Unit) {
     val context = LocalContext.current
+    val bizVm: org.umn.where2go.viewmodel.BusinessViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
     val scope = rememberCoroutineScope()
     var plan by remember { mutableStateOf("YEARLY") }
     var busy by remember { mutableStateOf(false) }
@@ -324,7 +326,7 @@ internal fun PartnerProPage(onBack: () -> Unit, onSubscribed: () -> Unit) {
                     scope.launch {
                         busy = true; error = null
                         try {
-                            val until = withContext(Dispatchers.IO) { Where2GoBackend.startPartnerSubscription(context, plan) }
+                            val until = withContext(Dispatchers.IO) { bizVm.startPartnerSubscription(plan) }
                             Toast.makeText(context, "Partner Pro aktif sampai ${dateLabel(until)}.", Toast.LENGTH_LONG).show()
                             onSubscribed()
                         } catch (e: Exception) { error = e.message ?: "Langganan gagal diaktifkan." }
@@ -379,6 +381,7 @@ internal val MAP_TAGS = listOf(
 @Composable
 internal fun RegisterPlacePage(avatarUrl: String, onBack: () -> Unit, onBackToDashboard: () -> Unit) {
     val context = LocalContext.current
+    val bizVm: org.umn.where2go.viewmodel.BusinessViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
     val scope = rememberCoroutineScope()
     var step by remember { mutableIntStateOf(1) }
     var done by remember { mutableStateOf(false) }
@@ -546,8 +549,8 @@ internal fun RegisterPlacePage(avatarUrl: String, onBack: () -> Unit, onBackToDa
                             busy = true; message = null
                             try {
                                 withContext(Dispatchers.IO) {
-                                    val uploaded = photoUri?.let { Where2GoBackend.uploadBusinessPhoto(context, it) }
-                                    Where2GoBackend.submitBusiness(context, name, category, address, phone, description,
+                                    val uploaded = photoUri?.let { bizVm.uploadBusinessPhoto(it) }
+                                    bizVm.submitBusiness(name, category, address, phone, description,
                                         "$opening-$closing", facilities, mapTags, minOrder.toIntOrNull() ?: 0, latitude, longitude, uploaded,
                                         priceMin.toIntOrNull(), priceMax.toIntOrNull())
                                 }
@@ -647,15 +650,16 @@ private class OwnerData(
 @Composable
 private fun rememberOwnerData(): Triple<OwnerData?, String?, Boolean> {
     val context = LocalContext.current
+    val bizVm: org.umn.where2go.viewmodel.BusinessViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
     var data by remember { mutableStateOf<OwnerData?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(true) }
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) {
             try {
-                val places = Where2GoBackend.businessStats(context)
-                val checkIns = Where2GoBackend.ownerCheckIns(context)
-                val ranks = runCatching { Where2GoBackend.placeRanks(context) }.getOrDefault(emptyMap())
+                val places = bizVm.businessStats()
+                val checkIns = bizVm.ownerCheckIns()
+                val ranks = runCatching { bizVm.placeRanks() }.getOrDefault(emptyMap())
                 data = OwnerData(checkIns, places, ranks)
             } catch (e: Exception) { error = e.message }
         }

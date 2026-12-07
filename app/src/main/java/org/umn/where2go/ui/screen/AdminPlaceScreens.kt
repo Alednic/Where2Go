@@ -48,6 +48,7 @@ private val HOURS_REGEX = Regex("""(\d{1,2})[:.](\d{2})\s*[-–]\s*(\d{1,2})[:.]
 @Composable
 internal fun AdminPlacesPage(onBack: () -> Unit) {
     val context = LocalContext.current
+    val adminVm: org.umn.where2go.viewmodel.AdminViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
     var places by remember { mutableStateOf<List<EditablePlace>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf("") }
@@ -55,7 +56,7 @@ internal fun AdminPlacesPage(onBack: () -> Unit) {
     var reload by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(reload) {
-        runCatching { withContext(Dispatchers.IO) { Where2GoBackend.adminPlaces(context) } }
+        runCatching { withContext(Dispatchers.IO) { adminVm.adminPlaces() } }
             .onSuccess { places = it; error = null }.onFailure { error = it.message; places = places ?: emptyList() }
     }
 
@@ -108,6 +109,7 @@ internal fun AdminPlacesPage(onBack: () -> Unit) {
 @Composable
 private fun AdminEditPlacePage(place: EditablePlace, onBack: () -> Unit, onSaved: () -> Unit) {
     val context = LocalContext.current
+    val adminVm: org.umn.where2go.viewmodel.AdminViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
     val scope = rememberCoroutineScope()
     val hours = HOURS_REGEX.find(place.openingHours)?.groupValues
 
@@ -259,11 +261,11 @@ private fun AdminEditPlacePage(place: EditablePlace, onBack: () -> Unit, onSaved
                         try {
                             withContext(Dispatchers.IO) {
                                 val image = when {
-                                    photoUri != null -> Where2GoBackend.uploadBusinessPhoto(context, photoUri!!)
+                                    photoUri != null -> adminVm.uploadBusinessPhoto(photoUri!!)
                                     removePhoto -> null
                                     else -> place.imageUrl
                                 }
-                                Where2GoBackend.adminUpdatePlace(context, place.copy(
+                                adminVm.adminUpdatePlace(place.copy(
                                     name = name, category = category, address = address, phone = phone,
                                     description = description,
                                     openingHours = if (bothTimes) "$opening-$closing" else place.openingHours,
@@ -305,6 +307,7 @@ private fun AdminEditPlacePage(place: EditablePlace, onBack: () -> Unit, onSaved
 @Composable
 private fun PlaceStatusSection(place: EditablePlace, busy: Boolean, onBusy: (Boolean) -> Unit, onError: (String?) -> Unit, onDone: () -> Unit) {
     val context = LocalContext.current
+    val adminVm: org.umn.where2go.viewmodel.AdminViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
     val scope = rememberCoroutineScope()
     var confirm by remember { mutableStateOf<String?>(null) }
     fun run(action: suspend () -> Unit, msg: String) {
@@ -350,9 +353,9 @@ private fun PlaceStatusSection(place: EditablePlace, busy: Boolean, onBusy: (Boo
                 TextButton(onClick = {
                     confirm = null
                     when (action) {
-                        "off" -> run({ Where2GoBackend.setPlaceActive(context, place.id, false) }, "${place.name} dinonaktifkan.")
-                        "on" -> run({ Where2GoBackend.setPlaceActive(context, place.id, true) }, "${place.name} aktif lagi.")
-                        else -> run({ Where2GoBackend.deletePlace(context, place.id) }, "${place.name} dihapus.")
+                        "off" -> run({ adminVm.setPlaceActive(place.id, false) }, "${place.name} dinonaktifkan.")
+                        "on" -> run({ adminVm.setPlaceActive(place.id, true) }, "${place.name} aktif lagi.")
+                        else -> run({ adminVm.deletePlace(place.id) }, "${place.name} dihapus.")
                     }
                 }) { Text(when (action) { "off" -> "Nonaktifkan"; "on" -> "Aktifkan"; else -> "Hapus permanen" },
                     color = if (action == "delete") MaterialTheme.colorScheme.error else Vermilion) }

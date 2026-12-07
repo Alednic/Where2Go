@@ -80,6 +80,7 @@ private fun StarRow(value: Int?, onChange: (Int) -> Unit, size: Int = 36) {
 @Composable
 internal fun AppRatingDialog(onClose: () -> Unit) {
     val context = LocalContext.current
+    val feedbackVm: org.umn.where2go.viewmodel.FeedbackViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
     val scope = rememberCoroutineScope()
     var rating by remember { mutableStateOf<Int?>(null) }
     var note by remember { mutableStateOf("") }
@@ -103,7 +104,7 @@ internal fun AppRatingDialog(onClose: () -> Unit) {
                 scope.launch {
                     busy = true
                     try {
-                        withContext(Dispatchers.IO) { Where2GoBackend.submitFeedback(context, "RATING", rating, note, null) }
+                        withContext(Dispatchers.IO) { feedbackVm.submitFeedback("RATING", rating, note, null) }
                         Toast.makeText(context, "Terima kasih atas penilaianmu!", Toast.LENGTH_SHORT).show()
                     } catch (e: Exception) {
                         Toast.makeText(context, e.message ?: "Penilaian gagal dikirim.", Toast.LENGTH_LONG).show()
@@ -125,6 +126,7 @@ private val PLACE_ISSUES = listOf("Jam buka salah", "Lokasi di peta salah", "Tem
 @Composable
 internal fun ReportPlaceDialog(placeId: Int, placeName: String, onClose: () -> Unit) {
     val context = LocalContext.current
+    val feedbackVm: org.umn.where2go.viewmodel.FeedbackViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
     val scope = rememberCoroutineScope()
     var issue by remember { mutableStateOf<String?>(null) }
     var detail by remember { mutableStateOf("") }
@@ -150,7 +152,7 @@ internal fun ReportPlaceDialog(placeId: Int, placeName: String, onClose: () -> U
                     busy = true; error = null
                     try {
                         withContext(Dispatchers.IO) {
-                            Where2GoBackend.submitFeedback(context, "PLACE_DATA", null,
+                            feedbackVm.submitFeedback("PLACE_DATA", null,
                                 listOf(issue.orEmpty(), detail.trim()).filter { it.isNotBlank() }.joinToString(": "), null, placeId)
                         }
                         Toast.makeText(context, "Laporan terkirim. Admin akan mengecek datanya.", Toast.LENGTH_SHORT).show()
@@ -170,6 +172,7 @@ internal fun ReportPlaceDialog(placeId: Int, placeName: String, onClose: () -> U
 @Composable
 internal fun FeedbackPage(onBack: () -> Unit) {
     val context = LocalContext.current
+    val feedbackVm: org.umn.where2go.viewmodel.FeedbackViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
     val scope = rememberCoroutineScope()
     var type by remember { mutableStateOf(FEEDBACK_TYPES[1]) }
     var rating by remember { mutableStateOf<Int?>(null) }
@@ -182,7 +185,7 @@ internal fun FeedbackPage(onBack: () -> Unit) {
     var reload by remember { mutableIntStateOf(0) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { if (it != null) shot = it }
     LaunchedEffect(reload) {
-        mine = withContext(Dispatchers.IO) { runCatching { Where2GoBackend.feedbackList(context) }.getOrDefault(emptyList()) }
+        mine = withContext(Dispatchers.IO) { runCatching { feedbackVm.feedbackList() }.getOrDefault(emptyList()) }
     }
 
     Scaffold(containerColor = MaterialTheme.colorScheme.background) { padding ->
@@ -231,7 +234,7 @@ internal fun FeedbackPage(onBack: () -> Unit) {
                         scope.launch {
                             busy = true; error = null
                             try {
-                                withContext(Dispatchers.IO) { Where2GoBackend.submitFeedback(context, type.code, rating, message, shot) }
+                                withContext(Dispatchers.IO) { feedbackVm.submitFeedback(type.code, rating, message, shot) }
                                 sent = true; reload++
                             } catch (e: Exception) { error = e.message ?: "Masukan gagal dikirim." }
                             busy = false
@@ -289,6 +292,7 @@ private fun FeedbackCard(f: Feedback, showDevice: Boolean, onRespond: (() -> Uni
 @Composable
 internal fun AdminFeedbackPage(onBack: () -> Unit) {
     val context = LocalContext.current
+    val feedbackVm: org.umn.where2go.viewmodel.FeedbackViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
     val scope = rememberCoroutineScope()
     var items by remember { mutableStateOf<List<Feedback>?>(null) }
     var summary by remember { mutableStateOf<Where2GoBackend.FeedbackSummary?>(null) }
@@ -299,9 +303,9 @@ internal fun AdminFeedbackPage(onBack: () -> Unit) {
 
     LaunchedEffect(reload) {
         withContext(Dispatchers.IO) {
-            runCatching { Where2GoBackend.feedbackList(context) }.onSuccess { items = it; error = null }
+            runCatching { feedbackVm.feedbackList() }.onSuccess { items = it; error = null }
                 .onFailure { error = it.message; items = items ?: emptyList() }
-            summary = runCatching { Where2GoBackend.feedbackSummary(context) }.getOrNull()
+            summary = runCatching { feedbackVm.feedbackSummary() }.getOrNull()
         }
     }
     val shown = items.orEmpty().filter { filter == "ALL" || (filter == "NEW" && it.status == "NEW") || it.category == filter }
@@ -362,7 +366,7 @@ internal fun AdminFeedbackPage(onBack: () -> Unit) {
                     scope.launch {
                         busy = true
                         try {
-                            withContext(Dispatchers.IO) { Where2GoBackend.respondFeedback(context, f.id, status, reply) }
+                            withContext(Dispatchers.IO) { feedbackVm.respondFeedback(f.id, status, reply) }
                             responding = null; reload++
                         } catch (e: Exception) { Toast.makeText(context, e.message, Toast.LENGTH_LONG).show() }
                         busy = false

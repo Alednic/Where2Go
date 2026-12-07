@@ -11,7 +11,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.umn.where2go.data.Place
-import org.umn.where2go.data.SupabaseCheckInRepository
+import org.umn.where2go.data.repository.CheckInInput
+import org.umn.where2go.data.repository.CheckInRepository
+import org.umn.where2go.data.sync.ConnectivityObserver
 import org.umn.where2go.data.Vibe
 import org.umn.where2go.data.Where2GoBackend
 import java.util.UUID
@@ -41,6 +43,8 @@ class CheckInViewModel : ViewModel() {
     var photoUri by mutableStateOf<android.net.Uri?>(null); private set
     /** Poin yang benar-benar didapat (dihitung server). */
     var pointsEarned by mutableStateOf(10); private set
+    /** true kalau check-in disimpan saat offline (akan terkirim otomatis nanti). */
+    var savedOffline by mutableStateOf(false); private set
     /** Muncul sekali setelah check-in ke-3: ajakan menilai aplikasi. */
     var askAppRating by mutableStateOf(false); private set
     private var prefilled = false
@@ -122,21 +126,22 @@ class CheckInViewModel : ViewModel() {
             errorMessage = null
             showSuccess = false
             try {
-                pointsEarned = withContext(Dispatchers.IO) {
-                    val photoUrl = selectedPhoto?.let { Where2GoBackend.uploadCheckInPhoto(context, it) }
-                    SupabaseCheckInRepository.submit(
-                        context = context.applicationContext,
-                        placeId = placeId,
+                // Offline-first: simpan ke Room dulu (langsung berhasil walau offline),
+                // lalu SyncWorker mengirimnya ke Supabase saat ada internet.
+                CheckInRepository(context).create(
+                    CheckInInput(
+                        placeId = placeId.toInt(),
                         vibe = selectedVibe.toDatabaseVibe(),
                         comfortTags = selectedComforts,
                         activityTags = selectedActivities,
                         priceLevel = selectedPrice.toDatabasePriceLevel(),
                         comment = selectedComment,
                         placeRating = selectedRating,
-                        clientRequestId = requestId,
-                        photoUrl = photoUrl
+                        photo = selectedPhoto
                     )
-                }
+                )
+                pointsEarned = pointsPreview
+                savedOffline = !ConnectivityObserver.isOnline(context)
                 showSuccess = true
                 pendingRequestId = null
                 photoUri = null

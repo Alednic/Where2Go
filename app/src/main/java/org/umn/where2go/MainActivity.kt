@@ -9,6 +9,8 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import org.umn.where2go.data.sync.SyncNotifier
+import org.umn.where2go.data.sync.SyncScheduler
 import org.umn.where2go.navigation.AppNav
 import org.umn.where2go.navigation.PasswordRecovery
 import org.umn.where2go.ui.theme.Where2GoTheme
@@ -21,6 +23,12 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         recovery = parseRecovery(intent?.data)
+
+        // Offline-first: kirim antrean & ambil data terbaru saat app dibuka, plus sinkron berkala.
+        SyncNotifier.ensureChannel(this)
+        SyncScheduler.requestSync(this)
+        SyncScheduler.schedulePeriodic(this)
+        askNotificationPermissionOnce()
 
         val preferences = getSharedPreferences(
             "where2go_settings",
@@ -46,6 +54,18 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    private val notificationPermission =
+        registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { }
+
+    /** Android 13+: minta izin notifikasi sekali (untuk kabar "check-in offline sudah terkirim"). */
+    private fun askNotificationPermissionOnce() {
+        if (android.os.Build.VERSION.SDK_INT < 33 || SyncNotifier.canNotify(this)) return
+        val prefs = getSharedPreferences("where2go_settings", MODE_PRIVATE)
+        if (prefs.getBoolean("notif_asked", false)) return
+        prefs.edit().putBoolean("notif_asked", true).apply()
+        notificationPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
     }
 
     override fun onNewIntent(intent: Intent) {

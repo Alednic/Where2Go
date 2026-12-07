@@ -56,6 +56,7 @@ internal fun OpenStreetMapLocationPicker(
     onLocationSelected: (Double, Double, String) -> Unit
 ) {
     val context = LocalContext.current
+    val adminVm: org.umn.where2go.viewmodel.AdminViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
     val scope = rememberCoroutineScope()
     val mapView = remember(context) { createBusinessLocationMap(context) }
     var selectedPoint by remember {
@@ -274,13 +275,14 @@ private fun createBusinessLocationMap(context: android.content.Context): MapView
 
 @Composable
 internal fun AdminReviewPanel(context: android.content.Context) {
+    val adminVm: org.umn.where2go.viewmodel.AdminViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
     val scope = rememberCoroutineScope()
     var entries by remember { mutableStateOf<List<Where2GoBackend.PlaceSubmission>>(emptyList()) }
     var status by remember { mutableStateOf<String?>(null) }
     var refresh by remember { mutableIntStateOf(0) }
     var busyId by remember { mutableStateOf<Long?>(null) }
     LaunchedEffect(refresh) {
-        try { entries = withContext(Dispatchers.IO) { Where2GoBackend.pendingBusinesses(context) }; status = null }
+        try { entries = withContext(Dispatchers.IO) { adminVm.pendingBusinesses() }; status = null }
         catch (e: Exception) { status = e.message ?: "Daftar admin gagal dimuat." }
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -295,14 +297,14 @@ internal fun AdminReviewPanel(context: android.content.Context) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(enabled = busyId == null, onClick = {
                             scope.launch { busyId = entry.id
-                                try { withContext(Dispatchers.IO) { Where2GoBackend.reviewBusiness(context, entry.id, true) }; refresh++ }
+                                try { withContext(Dispatchers.IO) { adminVm.reviewBusiness(entry.id, true) }; refresh++ }
                                 catch (e: Exception) { status = e.message ?: "Gagal menyetujui." }
                                 busyId = null
                             }
                         }) { Text("Setujui") }
                         OutlinedButton(enabled = busyId == null, onClick = {
                             scope.launch { busyId = entry.id
-                                try { withContext(Dispatchers.IO) { Where2GoBackend.reviewBusiness(context, entry.id, false) }; refresh++ }
+                                try { withContext(Dispatchers.IO) { adminVm.reviewBusiness(entry.id, false) }; refresh++ }
                                 catch (e: Exception) { status = e.message ?: "Gagal menolak." }
                                 busyId = null
                             }

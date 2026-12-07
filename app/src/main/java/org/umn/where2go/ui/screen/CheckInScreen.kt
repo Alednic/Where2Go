@@ -176,10 +176,12 @@ fun CheckInScreen(
                     Modifier.size(90.dp)
                 )
             },
-            title = { Text("Check-in berhasil!") },
+            title = { Text(if (vm.savedOffline) "Check-in tersimpan di HP" else "Check-in berhasil!") },
             text = {
                 Text(
-                    "Kamu mendapat ${vm.pointsEarned} poin Where2Go." +
+                    (if (vm.savedOffline)
+                        "Kamu sedang offline. Check-in akan terkirim otomatis begitu internet tersambung lagi, dan kamu akan dapat notifikasi. Perkiraan poin: ${vm.pointsEarned}."
+                    else "Kamu mendapat ${vm.pointsEarned} poin Where2Go.") +
                         if (vm.pointsEarned < 25) "\nTambahkan komentar dan foto di check-in berikutnya untuk poin maksimal 25." else "\nPoin maksimal, terima kasih sudah berbagi lengkap!"
                 )
             },
@@ -198,9 +200,24 @@ fun CheckInScreen(
 
 @Composable
 private fun ReviewPhotoPicker(uri: android.net.Uri?, onPick: (android.net.Uri?) -> Unit) {
+    val context = LocalContext.current
     val picker = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.GetContent()
     ) { if (it != null) onPick(it) }
+    // Kamera (fitur native): foto disimpan ke file sementara lewat FileProvider.
+    var cameraUri by remember { androidx.compose.runtime.mutableStateOf<android.net.Uri?>(null) }
+    val camera = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.TakePicture()
+    ) { saved -> if (saved) cameraUri?.let(onPick) }
+    fun openCamera() {
+        val dir = java.io.File(context.cacheDir, "camera").apply { mkdirs() }
+        val file = java.io.File(dir, "ulasan_${System.currentTimeMillis()}.jpg")
+        val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        cameraUri = uri
+        try { camera.launch(uri) } catch (_: android.content.ActivityNotFoundException) {
+            android.widget.Toast.makeText(context, "Aplikasi kamera tidak ditemukan.", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Icon(Icons.Filled.PhotoCamera, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
@@ -227,6 +244,14 @@ private fun ReviewPhotoPicker(uri: android.net.Uri?, onPick: (android.net.Uri?) 
                     Text("Tambah foto suasana atau makanan", style = MaterialTheme.typography.labelLarge, color = SubtleGray)
                     Text("JPG/PNG, maks. 5 MB", style = MaterialTheme.typography.labelSmall, color = SubtleGray)
                 }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedButton(onClick = { openCamera() }, modifier = Modifier.weight(1f)) {
+                Icon(Icons.Filled.PhotoCamera, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Kamera")
+            }
+            OutlinedButton(onClick = { picker.launch("image/*") }, modifier = Modifier.weight(1f)) {
+                Icon(Icons.Filled.AddAPhoto, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Galeri")
             }
         }
     }

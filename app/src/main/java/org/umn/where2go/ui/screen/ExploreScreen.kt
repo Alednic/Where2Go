@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -101,8 +102,13 @@ fun ExploreScreen(
             ) {
                 Text(
                     text = "Explore",
-                    style = MaterialTheme.typography.displayMedium
+                    style = MaterialTheme.typography.displayMedium,
+                    modifier = Modifier.weight(1f)
                 )
+
+                // Indikator sinkron: Tersinkron / Menunggu / Offline
+                val syncStatus by vm.syncStatus.collectAsState()
+                SyncStatusChip(syncStatus)
 
                 IconButton(
                     onClick = { onThemeChange(!darkTheme) }

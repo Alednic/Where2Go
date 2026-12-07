@@ -10,6 +10,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -189,5 +194,32 @@ internal fun MascotMessage(@DrawableRes mascot: Int, title: String, body: String
         Spacer(Modifier.height(8.dp))
         Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
         Text(body, style = MaterialTheme.typography.bodySmall, color = InkSoft, textAlign = TextAlign.Center)
+    }
+}
+
+/**
+ * Indikator status sinkron (syarat offline-first): Tersinkron / Menyinkronkan / Menunggu / Offline / Gagal.
+ * Data lokal selalu bisa dipakai; indikator ini memberi tahu apakah perubahan sudah sampai ke server.
+ */
+@Composable
+internal fun SyncStatusChip(status: org.umn.where2go.data.sync.SyncStatus, modifier: Modifier = Modifier) {
+    val (icon, text, color) = when (status) {
+        is org.umn.where2go.data.sync.SyncStatus.Offline -> Triple(androidx.compose.material.icons.Icons.Filled.CloudOff,
+            if (status.pending > 0) "Offline · ${status.pending} menunggu" else "Offline", Color(0xFF6B6B6B))
+        org.umn.where2go.data.sync.SyncStatus.Syncing -> Triple(androidx.compose.material.icons.Icons.Filled.Sync,
+            "Menyinkronkan…", Violet)
+        is org.umn.where2go.data.sync.SyncStatus.Pending -> Triple(androidx.compose.material.icons.Icons.Filled.CloudUpload,
+            "${status.count} menunggu sinkron", Color(0xFFD97706))
+        is org.umn.where2go.data.sync.SyncStatus.Failed -> Triple(androidx.compose.material.icons.Icons.Filled.ErrorOutline,
+            "${status.count} gagal sinkron", Color(0xFFD92D20))
+        org.umn.where2go.data.sync.SyncStatus.Synced -> Triple(androidx.compose.material.icons.Icons.Filled.CloudDone,
+            "Tersinkron", Color(0xFF16A34A))
+    }
+    Surface(modifier, shape = RoundedCornerShape(50), color = color.copy(alpha = 0.12f)) {
+        Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, tint = color, modifier = Modifier.size(14.dp))
+            Spacer(Modifier.width(4.dp))
+            Text(text, color = color, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        }
     }
 }

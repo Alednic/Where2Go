@@ -37,21 +37,14 @@ import org.umn.where2go.ui.theme.*
 
 @Composable
 fun LeaderboardScreen(bottomBar: @Composable () -> Unit) {
-    val context = LocalContext.current
+    // MVVM: state ranking dipegang RankingViewModel.
+    val rankVm: org.umn.where2go.viewmodel.RankingViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
     var tab by rememberSaveable { mutableIntStateOf(0) }
-    var contributors by remember { mutableStateOf<List<ContributorEntry>>(emptyList()) }
-    var places by remember { mutableStateOf<List<PlaceEntry>>(emptyList()) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var loading by remember { mutableStateOf(true) }
-    LaunchedEffect(Unit) {
-        try {
-            withContext(Dispatchers.IO) {
-                contributors = Where2GoBackend.contributorBoard(context)
-                places = Where2GoBackend.placeBoard(context)
-            }
-        } catch (e: Exception) { error = e.message ?: "Ranking gagal dimuat." }
-        loading = false
-    }
+    val contributors = rankVm.contributors
+    val places = rankVm.places
+    val error = rankVm.error
+    val loading = rankVm.loading
+    LaunchedEffect(Unit) { if (!rankVm.loading) rankVm.load() }
 
     val board = contributors.filter { it.rank <= 50 }
     val me = contributors.firstOrNull { it.isMe }

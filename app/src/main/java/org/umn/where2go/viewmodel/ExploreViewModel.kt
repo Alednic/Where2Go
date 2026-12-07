@@ -4,15 +4,23 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.lifecycle.ViewModel
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import android.app.Application
 import android.content.Context
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
+import org.umn.where2go.data.remote.RemoteException
+import org.umn.where2go.data.repository.FavoriteRepository
+import org.umn.where2go.data.repository.PlaceRepository
+import org.umn.where2go.data.sync.SyncScheduler
+import org.umn.where2go.data.sync.SyncStatus
+import org.umn.where2go.data.sync.SyncStatusRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.umn.where2go.data.DeviceLocationProvider
 import org.umn.where2go.data.Place
-import org.umn.where2go.data.SupabasePlacesRepository
 import org.umn.where2go.data.Vibe
 import org.umn.where2go.data.Where2GoBackend
 import org.umn.where2go.data.budgetRange
@@ -29,7 +37,7 @@ enum class ExploreFilter(val label: String) {
     ALL("Semua"), QUIET("Tenang"), STUDY("Nugas"), BUDGET("Budget")
 }
 
-class ExploreViewModel : ViewModel() {
+class ExploreViewModel(application: Application) : AndroidViewModel(application) {
     var isLoading by mutableStateOf(true); private set
     var places by mutableStateOf<List<Place>>(emptyList()); private set
     var errorMessage by mutableStateOf<String?>(null); private set
@@ -50,7 +58,7 @@ class ExploreViewModel : ViewModel() {
 
     fun loadPreferences(context: Context) {
         viewModelScope.launch {
-            runCatching { withContext(Dispatchers.IO) { Where2GoBackend.preferences(context) } }
+            runCatching { org.umn.where2go.data.repository.AccountRepository(context).preferences() }
                 .onSuccess { preferences = it }
         }
     }
@@ -132,59 +140,66 @@ class ExploreViewModel : ViewModel() {
         updateUserLocation(latitude, longitude)
     }
 
-    fun loadFavorites(context: Context) {
-        viewModelScope.launch {
-            runCatching { withContext(Dispatchers.IO) { Where2GoBackend.favoritePlaceIds(context) } }
-                .onSuccess { saved -> favorites.clear(); favorites.addAll(saved) }
-        }
-    }
+    /* ---------- Data dari Room (offline-first) ---------- */
+    private val placeRepository = PlaceRepository(application)
+    private val favoriteRepository = FavoriteRepository(application)
+    /** Status sinkron untuk indikator di UI (Tersinkron / Menunggu / Offline). */
+    val syncStatus = SyncStatusRepository.observe(application)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SyncStatus.Synced)
+    private var rawPlaces: List<Place> = emptyList()
 
-    fun toggleFavorite(context: Context, id: Int) {
-        val wasFavorite = id in favorites
-        if (wasFavorite) favorites.remove(id) else favorites.add(id)
-        viewModelScope.launch {
-            runCatching { withContext(Dispatchers.IO) { Where2GoBackend.setFavorite(context, id, !wasFavorite) } }
-                .onFailure {
-                    if (wasFavorite) favorites.add(id) else favorites.remove(id)
-                }
-        }
+    /** Favorit dibaca dari Room; dipanggil ulang aman (tidak membuat request baru). */
+    fun loadFavorites(@Suppress("UNUSED_PARAMETER") context: Context) = Unit
+
+    /** Langsung berubah di layar, lalu terkirim ke server oleh SyncWorker (juga saat offline). */
+    fun toggleFavorite(@Suppress("UNUSED_PARAMETER") context: Context, id: Int) {
+        viewModelScope.launch { favoriteRepository.toggle(id) }
     }
 
     init {
+        // UI membaca tempat dari Room. Setiap kali Room berubah (hasil sinkron), daftar ikut berubah.
+        viewModelScope.launch {
+            placeRepository.places.collect { list ->
+                rawPlaces = list
+                places = userLocation?.let { (lat, lon) -> withDistances(list, lat, lon) } ?: list
+                if (list.isNotEmpty()) { isLoading = false; errorMessage = null }
+            }
+        }
+        viewModelScope.launch {
+            favoriteRepository.favoriteIds.collect { ids -> favorites.clear(); favorites.addAll(ids) }
+        }
         refreshPlaces()
     }
 
     fun updateUserLocation(latitude: Double, longitude: Double) {
         userLocation = latitude to longitude
-        places = withDistances(places, latitude, longitude)
+        places = withDistances(rawPlaces, latitude, longitude)
     }
 
+    /**
+     * Coba ambil data terbaru. Kalau offline, data tersimpan tetap tampil;
+     * error hanya ditampilkan kalau belum ada data sama sekali di HP.
+     */
     fun refreshPlaces() {
         viewModelScope.launch {
-            isLoading = true
+            if (rawPlaces.isEmpty()) isLoading = true
             errorMessage = null
             try {
-                val loadedPlaces = withContext(Dispatchers.IO) {
-                    SupabasePlacesRepository.fetchPlaces()
-                }
-                places = userLocation?.let { (latitude, longitude) ->
-                    withDistances(loadedPlaces, latitude, longitude)
-                } ?: loadedPlaces
-                if (places.isEmpty()) {
-                    errorMessage = "Belum ada tempat di database."
-                }
+                placeRepository.refresh()
             } catch (error: Exception) {
-                places = emptyList()
-                errorMessage = when {
-                    error.message?.contains("HTTP 401") == true ||
-                        error.message?.contains("HTTP 403") == true ->
-                        "Supabase menolak akses. Periksa izin SELECT dan kebijakan RLS tabel places."
-                    else -> error.message ?: "Gagal memuat tempat dari Supabase."
+                if (!placeRepository.hasCache()) {
+                    errorMessage = if (error is java.io.IOException && error !is RemoteException)
+                        "Belum ada data tersimpan dan HP sedang offline. Sambungkan internet sekali untuk mengunduh daftar tempat."
+                    else error.message ?: "Gagal memuat tempat dari Supabase."
                 }
             } finally {
                 isLoading = false
+                if (rawPlaces.isEmpty() && errorMessage == null && placeRepository.hasCache().not()) {
+                    errorMessage = "Belum ada tempat di database."
+                }
             }
         }
+        SyncScheduler.requestSync(getApplication())
     }
 
     val filteredPlaces: List<Place>

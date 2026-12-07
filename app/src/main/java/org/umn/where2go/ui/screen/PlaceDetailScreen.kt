@@ -22,6 +22,8 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.AccessTime
 import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.CloudOff
+import org.umn.where2go.data.remote.isNetworkProblem
 import androidx.compose.material3.*
 import coil3.compose.AsyncImage
 import androidx.compose.runtime.*
@@ -115,16 +117,18 @@ private fun DetailContent(
     place: Place, isFavorite: Boolean, onBack: () -> Unit, onToggleFavorite: () -> Unit, modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val detailVm: org.umn.where2go.viewmodel.PlaceDetailViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
     var reviews by remember(place.id) { mutableStateOf<List<Review>>(emptyList()) }
     var reviewsLoading by remember(place.id) { mutableStateOf(true) }
     var reviewsError by remember(place.id) { mutableStateOf<String?>(null) }
     LaunchedEffect(place.id, place.checkIns) {
         reviewsLoading = true
         try {
-            reviews = withContext(Dispatchers.IO) { Where2GoBackend.placeReviews(context, place.id) }
+            reviews = detailVm.reviews(place.id)
             reviewsError = null
         } catch (error: Exception) {
-            reviewsError = error.message ?: "Ulasan gagal dimuat."
+            reviewsError = if (error.isNetworkProblem()) "Ulasan komunitas butuh koneksi internet. Info tempat lainnya tetap bisa dilihat."
+            else error.message ?: "Ulasan gagal dimuat."
         } finally {
             reviewsLoading = false
         }
@@ -239,8 +243,17 @@ private fun DetailContent(
 
             SectionTitle("Ulasan komunitas")
             if (reviewsLoading) LinearProgressIndicator(Modifier.fillMaxWidth())
-            reviewsError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = GrayText) }
-            if (!reviewsLoading && reviews.isEmpty()) Text("Belum ada ulasan.", style = MaterialTheme.typography.bodyMedium)
+            reviewsError?.let {
+                // Ulasan diambil langsung dari server; saat offline tampilkan catatan, bukan error teknis.
+                Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+                    Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.CloudOff, null, Modifier.size(18.dp), tint = GrayText)
+                        Spacer(Modifier.width(8.dp))
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = GrayText)
+                    }
+                }
+            }
+            if (!reviewsLoading && reviews.isEmpty() && reviewsError == null) Text("Belum ada ulasan.", style = MaterialTheme.typography.bodyMedium)
             reviews.forEach { r ->
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

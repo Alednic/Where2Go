@@ -5,6 +5,9 @@ import android.net.Uri
 import org.json.JSONArray
 import org.json.JSONObject
 import org.umn.where2go.BuildConfig
+import org.umn.where2go.data.remote.toFriendly
+import org.umn.where2go.data.session.SessionStore
+import org.umn.where2go.data.session.StoredSession
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -13,7 +16,6 @@ import java.util.UUID
 
 /** Minimal Supabase Auth and PostgREST client. Uses only the app's public publishable key. */
 object Where2GoBackend {
-    private const val PREFS = "where2go_supabase_session"
     private const val CONNECT_TIMEOUT = 15_000
     private const val READ_TIMEOUT = 20_000
 
@@ -23,7 +25,10 @@ object Where2GoBackend {
     data class Rank(val name: String, val score: Int, val place: String = "")
     data class BusinessStats(val placeId: Long, val name: String, val checkIns: Int, val leadingVibe: String)
     data class CheckInHistory(val id: Long, val placeId: Int, val placeName: String, val placeAddress: String,
-                              val imageUrl: String?, val vibe: String, val tags: List<String>, val rating: Int?, val createdAt: String)
+                              val imageUrl: String?, val vibe: String, val tags: List<String>, val rating: Int?, val createdAt: String,
+                              // Info offline-first: kunci lokal, status sinkron, dan data untuk mengedit.
+                              val requestId: String = "", val syncState: String = "SYNCED", val comment: String = "",
+                              val localPhotoPath: String? = null, val points: Int? = null, val error: String? = null)
     data class AccountInfo(val email: String, val phone: String)
     data class FavoritePlace(val id: Int, val name: String, val address: String, val imageUrl: String?)
     data class OwnerCheckIn(val placeId: Long, val placeName: String, val createdAt: String, val vibe: String,
@@ -301,23 +306,27 @@ object Where2GoBackend {
     fun signOut(context: Context) {
         val session = currentSession(context)
         if (session != null) runCatching { request("/auth/v1/logout", "POST", null, session.accessToken) }
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().apply()
+        SessionStore.clearBlocking(context)
+        // Data lokal milik akun ini ikut dihapus supaya akun lain tidak melihatnya.
+        org.umn.where2go.data.local.AppDatabase.get(context).clearAllTables()
     }
 
+    /**
+     * Sesi login dari DataStore. Token kedaluwarsa diperbarui otomatis.
+     * Saat offline (refresh gagal karena jaringan), sesi lama tetap dipakai supaya aplikasi tetap bisa dipakai;
+     * sesi baru dianggap habis kalau server benar-benar menolaknya.
+     */
     fun currentSession(context: Context): Session? {
-        val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val token = p.getString("access_token", null) ?: return null
-        val refresh = p.getString("refresh_token", null) ?: return null
-        val id = p.getString("user_id", null) ?: return null
-        val expiration = p.getLong("expires_at", 0L)
-        if (expiration > System.currentTimeMillis() + 60_000) {
-            return Session(token, refresh, id, expiration, p.getBoolean("is_anonymous", true))
+        val stored = SessionStore.getBlocking(context) ?: return null
+        val session = Session(stored.accessToken, stored.refreshToken, stored.userId, stored.expiresAtMillis, stored.isAnonymous)
+        if (stored.expiresAtMillis > System.currentTimeMillis() + 60_000) return session
+        val result = try {
+            request("/auth/v1/token?grant_type=refresh_token", "POST",
+                JSONObject().put("refresh_token", stored.refreshToken), null)
+        } catch (offline: IOException) {
+            return session
         }
-        return runCatching {
-            val result = request("/auth/v1/token?grant_type=refresh_token", "POST",
-                JSONObject().put("refresh_token", refresh), null)
-            parseAndSave(context, result)
-        }.getOrNull()
+        return if (result.status in 200..299) runCatching { parseAndSave(context, result) }.getOrNull() else null
     }
 
     fun saveProfile(context: Context, name: String, username: String, bio: String, avatarUrl: String? = null) {
@@ -516,6 +525,8 @@ object Where2GoBackend {
                 val detail = runCatching { JSONObject(error).optString("message") }.getOrNull().orEmpty()
                 throw IOException(detail.ifBlank { "Upload foto gagal (HTTP $code)." })
             }
+        } catch (e: IOException) {
+            throw e.toFriendly()
         } finally { conn.disconnect() }
         return "$base/storage/v1/object/public/$bucket/$objectPath"
     }
@@ -582,10 +593,7 @@ object Where2GoBackend {
         if (access.isBlank() || refresh.isBlank() || id.isBlank()) throw IOException("Sesi masuk tidak lengkap.")
         val exp = json.optLong("expires_at").takeIf { it > 0 } ?: System.currentTimeMillis()/1000 + json.optLong("expires_in", 3600)
         val isAnonymous = user.optBoolean("is_anonymous") || user.optJSONObject("app_metadata")?.optString("provider") == "anonymous"
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putString("access_token", access).putString("refresh_token", refresh)
-            .putString("user_id", id).putBoolean("is_anonymous", isAnonymous)
-            .putLong("expires_at", exp * 1000).commit()
+        SessionStore.saveBlocking(context, StoredSession(access, refresh, id, exp * 1000, isAnonymous))
         return Session(access, refresh, id, exp * 1000, isAnonymous)
     }
 
@@ -622,6 +630,9 @@ object Where2GoBackend {
             val code = c.responseCode
             val stream = if (code in 200..299) c.inputStream else c.errorStream
             return HttpResult(code, stream?.bufferedReader()?.use { it.readText() }.orEmpty())
+        } catch (e: IOException) {
+            // "Unable to resolve host …" dll. diganti pesan yang bisa dipahami pengguna.
+            throw e.toFriendly()
         } finally { c.disconnect() }
     }
 }
